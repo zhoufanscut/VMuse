@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validateData } from '../scripts/rebuild-index.mjs';
+import { validateData } from '../scripts/rebuild-index.ts';
 
-function withTempRepo(setup, fn) {
+function withTempRepo(setup: (root: string) => void, fn: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), 'vmuse-rebuild-test-'));
   try {
     for (const dir of ['data/fonts', 'data/themes', 'data/languages', 'data/samples']) {
@@ -27,7 +27,7 @@ function withTempRepo(setup, fn) {
   }
 }
 
-function writeFont(root, id, overrides = {}) {
+function writeFont(root: string, id: string, overrides: Record<string, unknown> = {}): void {
   writeFileSync(join(root, `data/fonts/${id}.json`), JSON.stringify({
     id,
     name: 'Test Mono',

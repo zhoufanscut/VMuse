@@ -2,15 +2,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "node scripts/rebuild-index.mjs && tsc",
-    "build:prod": "node scripts/rebuild-index.mjs && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc --sourceMap false",
-    "watch": "node scripts/rebuild-index.mjs && tsc --watch",
-    "test": "node --test test/*.test.mjs",
-    "check:data": "node scripts/rebuild-index.mjs --check",
-    "rebuild-index": "node scripts/rebuild-index.mjs"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "build": "node scripts/rebuild-index.ts && tsc",
+    "build:prod": "node scripts/rebuild-index.ts && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc --sourceMap false",
+    "watch": "node scripts/rebuild-index.ts && tsc --watch",
+    "test": "node --test test/*.test.ts",
+    "check:data": "node scripts/rebuild-index.ts --check",
+    "rebuild-index": "node scripts/rebuild-index.ts"
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
     "typescript": "^7.0.2"
   }
 }

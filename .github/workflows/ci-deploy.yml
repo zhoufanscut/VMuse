@@ -30,7 +30,7 @@ jobs:
 
       # Run before npm ci / build to verify data validation and tests stay zero-dep.
       - name: Validate data files
-        run: node scripts/rebuild-index.mjs --check
+        run: node scripts/rebuild-index.ts --check
 
       - name: Run unit tests
         run: npm test
@@ -57,7 +57,7 @@ jobs:
           cache: 'npm'
 
       - name: Validate data files
-        run: node scripts/rebuild-index.mjs --check
+        run: node scripts/rebuild-index.ts --check
 
       - name: Run unit tests
         run: npm test

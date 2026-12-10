@@ -4,7 +4,7 @@
 // like `red;background:url(...)` would CSS-inject. Real VS Code themes only ever
 // use hex, so everything Shiki copies into a style attribute must be hex (or
 // absent). Pure module with no DOM/Node dependencies: shared by the in-browser
-// uploader and `scripts/rebuild-index.mjs`, so committed repo themes are held
+// uploader and `scripts/rebuild-index.ts`, so committed repo themes are held
 // to the same rule as runtime uploads.
 // Keep zero runtime imports (only top-level `import type` if any) and erasable
 // syntax only so Node 22.18+/24+ native type-stripping can import this directly.

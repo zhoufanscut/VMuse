@@ -16,10 +16,10 @@ One small reserved-word note: ids starting with `custom-` belong to the in-brows
 
 ## CI
 
-You don't have to run anything — every PR runs `node scripts/rebuild-index.mjs --check` and `npm test` to make sure the files are shaped right, and CI generates `data/_index.json` automatically during the Pages build on `main`. Data-only checks and tests need no `npm install` (only Node 22.18+ / 24+ locally):
+You don't have to run anything — every PR runs `node scripts/rebuild-index.ts --check` and `npm test` to make sure the files are shaped right, and CI generates `data/_index.json` automatically during the Pages build on `main`. Data-only checks and tests need no `npm install` (only Node 22.18+ / 24+ locally):
 
 ```bash
-node scripts/rebuild-index.mjs --check
+node scripts/rebuild-index.ts --check
 npm test
 ```
 

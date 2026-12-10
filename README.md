@@ -65,7 +65,7 @@ A manifest at `data/languages/<id>.json`:
 After adding or editing a data file locally, regenerate the gitignored catalog (also run automatically by `npm run build` and `npm run watch`):
 
 ```bash
-node scripts/rebuild-index.mjs
+node scripts/rebuild-index.ts
 ```
 
 In a PR you don't need to commit `data/_index.json` — CI generates it at build time.
@@ -79,7 +79,7 @@ npm test                         # zero-dep unit tests
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. Any static server works; `file://` does **not** (the browser blocks `fetch()` for modules and data). Fresh clones must run `npm run build` (or `npm run watch`) before serving because both `dist/` and `data/_index.json` are gitignored. Node 22.18+ / 24+ is required (for `tsc` and native TypeScript type stripping in `rebuild-index.mjs` and `test/*.test.mjs`; CI uses 24).
+Then open http://localhost:8000. Any static server works; `file://` does **not** (the browser blocks `fetch()` for modules and data). Fresh clones must run `npm run build` (or `npm run watch`) before serving because both `dist/` and `data/_index.json` are gitignored. Node 22.18+ / 24+ is required (for `tsc` and native TypeScript type stripping in `scripts/rebuild-index.ts` and `test/*.test.ts`; CI uses 24).
 
 ## How it's built
 

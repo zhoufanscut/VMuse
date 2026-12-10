@@ -100,7 +100,7 @@ try {
   const rawIndex = await fetchJson('./data/_index.json', { cache: 'no-store' });
   const index = parseRepoIndex(rawIndex);
   if (!index) {
-    throw new Error('data/_index.json is malformed — run `node scripts/rebuild-index.mjs`');
+    throw new Error('data/_index.json is malformed — run `node scripts/rebuild-index.ts`');
   }
   const { fonts: fontManifests, themes: repoThemes, languages: langManifests } = index;
   if (langManifests.length === 0) {
