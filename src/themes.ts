@@ -1,24 +1,31 @@
 // vmuse/themes — the Shiki highlighter and every theme registered with it.
 
 import { fetchJson } from './util.js';
+import type {
+  RawTheme,
+  ShikiHighlighter,
+  ShikiModule,
+  ShikiNormalizedTheme,
+  ThemeTokenColor,
+} from './types.js';
 
 const SHIKI_URL = 'https://esm.sh/shiki@4.5.0';
 
 // Start downloading Shiki immediately, but through a dynamic import so a CDN
 // failure rejects a promise the boot orchestrator can catch. A static import
-// would fail module linking before main.js ever ran, leaving the boot overlay
+// would fail module linking before dist/main.js ever ran, leaving the boot overlay
 // stuck on "Loading highlighter…" with nothing but a console error. The no-op
 // catch only stops the browser reporting an unhandled rejection; bootstrap()
 // still awaits (and surfaces) the real error.
-const shikiModule = import(SHIKI_URL);
+const shikiModule = import(SHIKI_URL) as Promise<ShikiModule>;
 shikiModule.catch(() => {});
 
-let highlighterPromise = null;
-const langLoads = new Map();      // shikiLang → load promise (in flight or settled)
-const themeLoads = new Map();     // repo theme id → in-flight ensureCustomTheme promise
-const loadedThemes = new Set();   // ids + comment-style variant names registered with Shiki
-const rawTypes = new Map();       // repo/runtime id → the `type` the raw JSON declared (may be undefined)
-const variantGen = new Map();     // runtime id → number of re-uploads (see loadRuntimeTheme)
+let highlighterPromise: Promise<ShikiHighlighter> | null = null;
+const langLoads = new Map<string, Promise<void>>();      // shikiLang → load promise (in flight or settled)
+const themeLoads = new Map<string, Promise<void>>();     // repo theme id → in-flight ensureCustomTheme promise
+const loadedThemes = new Set<string>();                  // ids + comment-style variant names registered with Shiki
+const rawTypes = new Map<string, 'light' | 'dark' | undefined>(); // repo/runtime id → the `type` the raw JSON declared
+const variantGen = new Map<string, number>();            // runtime id → number of re-uploads (see loadRuntimeTheme)
 
 // Every scope the comment-style variants restyle. Exported so the VS Code
 // export can apply the same list: themes style comment sub-scopes on their
@@ -33,7 +40,7 @@ export const COMMENT_STYLE_SCOPES = [
   'punctuation.definition.comment',
 ];
 
-async function bootstrap(builtinThemes) {
+async function bootstrap(builtinThemes: string[]): Promise<ShikiHighlighter> {
   const { createHighlighter, createJavaScriptRegexEngine, bundledThemes } = await shikiModule;
   // createHighlighter rejects as a whole on a single unknown name, so one typo
   // in _builtin.json would stop the app from starting. Drop unknown names in
@@ -62,7 +69,7 @@ async function bootstrap(builtinThemes) {
 // The boot orchestrator passes the built-in theme list on the first call;
 // every later no-arg call reuses the cached promise. Names Shiki doesn't
 // bundle are removed from that array (in place) before the promise resolves.
-export function getHighlighter(builtinThemes) {
+export function getHighlighter(builtinThemes?: string[]): Promise<ShikiHighlighter> {
   if (!highlighterPromise) {
     if (!Array.isArray(builtinThemes)) {
       throw new Error('getHighlighter: the built-in theme list is required on the first call');
@@ -75,20 +82,21 @@ export function getHighlighter(builtinThemes) {
 // Loads are keyed by id so concurrent callers (the preview and a sidebar pill
 // asking for the same theme, two quick renders of a new language) share one
 // fetch + registration instead of doing it twice.
-export function ensureLang(shikiLang) {
-  if (!langLoads.has(shikiLang)) {
-    const p = (async () => {
+export function ensureLang(shikiLang: string): Promise<void> {
+  let p = langLoads.get(shikiLang);
+  if (!p) {
+    p = (async () => {
       const h = await getHighlighter();
       await h.loadLanguage(shikiLang);
     })();
     p.catch(() => langLoads.delete(shikiLang));
     langLoads.set(shikiLang, p);
   }
-  return langLoads.get(shikiLang);
+  return p;
 }
 
 // Register a repo or runtime theme JSON with Shiki under its canonical id.
-async function registerTheme(id, raw) {
+async function registerTheme(id: string, raw: RawTheme): Promise<void> {
   const h = await getHighlighter();
   // CRITICAL: the filename stem / upload slug is canonical. Override the
   // embedded "name" so URL state, localStorage, and Shiki all agree on the same
@@ -103,21 +111,22 @@ async function registerTheme(id, raw) {
 }
 
 // Repo themes (data/themes/<id>.json), fetched on demand.
-export function ensureCustomTheme(id) {
+export function ensureCustomTheme(id: string): Promise<void> {
   if (loadedThemes.has(id)) return Promise.resolve();
-  if (!themeLoads.has(id)) {
-    const p = (async () => {
-      const raw = await fetchJson(`./data/themes/${id}.json`);
+  let p = themeLoads.get(id);
+  if (!p) {
+    p = (async () => {
+      const raw = await fetchJson<RawTheme>(`./data/themes/${id}.json`);
       await registerTheme(id, raw);
     })();
     p.finally(() => themeLoads.delete(id)).catch(() => {});
     themeLoads.set(id, p);
   }
-  return themeLoads.get(id);
+  return p;
 }
 
 // Runtime (uploaded) themes: register, or replace on re-upload.
-export async function loadRuntimeTheme(id, raw) {
+export async function loadRuntimeTheme(id: string, raw: RawTheme): Promise<void> {
   const replacing = loadedThemes.has(id);
   await registerTheme(id, raw);
   if (!replacing) return;
@@ -129,12 +138,12 @@ export async function loadRuntimeTheme(id, raw) {
   variantGen.set(id, (variantGen.get(id) || 0) + 1);
 }
 
-function variantName(id, italic) {
+function variantName(id: string, italic: boolean): string {
   const gen = variantGen.get(id) || 0;
   return `${id}__vmuse-comments-${italic ? 'italic' : 'normal'}${gen ? `-${gen}` : ''}`;
 }
 
-export async function ensureCommentStyleTheme(id, italic) {
+export async function ensureCommentStyleTheme(id: string, italic: boolean): Promise<string> {
   const variant = variantName(id, italic);
   if (loadedThemes.has(variant)) return variant;
 
@@ -150,9 +159,9 @@ export async function ensureCommentStyleTheme(id, italic) {
   return variant;
 }
 
-function withCommentStyle(base, name, italic) {
-  const theme = { ...base, name };
-  const commentRule = {
+function withCommentStyle(base: ShikiNormalizedTheme, name: string, italic: boolean): RawTheme {
+  const theme: RawTheme = { ...base, name };
+  const commentRule: ThemeTokenColor = {
     scope: COMMENT_STYLE_SCOPES,
     settings: { fontStyle: italic ? 'italic' : '' },
   };
@@ -170,14 +179,14 @@ function withCommentStyle(base, name, italic) {
   return theme;
 }
 
-function cloneThemeRules(rules) {
+function cloneThemeRules(rules: ThemeTokenColor[]): ThemeTokenColor[] {
   return rules.map(rule => ({
     ...rule,
     settings: rule.settings ? { ...rule.settings } : rule.settings,
   }));
 }
 
-export async function highlight(code, lang, theme) {
+export async function highlight(code: string, lang: string, theme: string): Promise<string> {
   await ensureLang(lang);
   // Caller is responsible for awaiting ensureCustomTheme(theme) when theme is custom.
   const h = await getHighlighter();
@@ -185,16 +194,16 @@ export async function highlight(code, lang, theme) {
 }
 
 // Shiki's normalized theme object; throws if `name` was never registered.
-export async function getKnownTheme(name) {
+export async function getKnownTheme(name: string): Promise<ShikiNormalizedTheme> {
   const h = await getHighlighter();
   return h.getTheme(name);
 }
 
-export function isThemeLoaded(id) { return loadedThemes.has(id); }
+export function isThemeLoaded(id: string): boolean { return loadedThemes.has(id); }
 
 // Perceived-luminance check on a hex color (#rgb, #rgba, #rrggbb, #rrggbbaa).
 // Anything unparsable counts as dark, the app's own chrome.
-export function isDarkColor(hex) {
+export function isDarkColor(hex: string): boolean {
   if (typeof hex !== 'string') return true;
   const m = /^#([0-9a-f]{3,8})$/i.exec(hex.trim());
   if (!m) return true;
@@ -211,7 +220,7 @@ export function isDarkColor(hex) {
 // `type: "dark"` on any theme that omits it, so for repo/runtime JSON the
 // declared type is trusted only when the raw file actually declared one;
 // otherwise the editor background decides. Built-ins always declare a type.
-export async function isDarkTheme(id) {
+export async function isDarkTheme(id: string): Promise<boolean> {
   const theme = await getKnownTheme(id);
   if (!theme) return true;
   if (!rawTypes.has(id)) return theme.type !== 'light';

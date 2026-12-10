@@ -1,5 +1,6 @@
 import { fetchJson } from './util.js';
 import { CUSTOM_FONTS_KEY, FOUND_FONTS_KEY } from './keys.js';
+import type { FontInstallInput, FontManifest, FontSpec } from './types.js';
 
 const LOCAL_FONTS = [
   // macOS system
@@ -52,30 +53,30 @@ const LOCAL_FONTS = [
   { id: 'maple-mono', name: 'Maple Mono' },
 ];
 
-const stylesheetPromises = new Map();
-const fontPromises = new Map();
-const fontFaceStyles = new Map(); // font id → <style> holding its pasted @font-face rules
-const fontStylesheets = new Map(); // font id → the CSS URL it loads from
-const installedSpecs = new Map(); // custom font id → the spec installFont last applied
+const stylesheetPromises = new Map<string, Promise<boolean>>();
+const fontPromises = new Map<string, Promise<boolean>>();
+const fontFaceStyles = new Map<string, HTMLStyleElement>(); // font id → <style> holding its pasted @font-face rules
+const fontStylesheets = new Map<string, string>(); // font id → the CSS URL it loads from
+const installedSpecs = new Map<string, FontSpec>(); // custom font id → the spec installFont last applied
 
 // Quote a family name for CSS (font-family stacks, ctx.font, document.fonts.load).
 // An unescaped quote in a name would make the whole declaration invalid, which
 // the CSSOM silently drops.
-function cssFamily(name) {
+function cssFamily(name: string): string {
   return `'${String(name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
-export function fontStack(name) {
+export function fontStack(name: string): string {
   return `${cssFamily(name)}, monospace`;
 }
 
 // Id derivation for fonts that predate `custom-` prefixes / stored ids.
-export function legacyFontId(name) {
+export function legacyFontId(name: string): string {
   return String(name).trim().toLowerCase().replace(/\s+/g, '-');
 }
 
-function findStylesheet(cssUrl) {
-  return Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+function findStylesheet(cssUrl: string): HTMLLinkElement | undefined {
+  return Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))
     .find(link => link.getAttribute('href') === cssUrl || link.href === cssUrl);
 }
 
@@ -83,12 +84,19 @@ function findStylesheet(cssUrl) {
 // path (sanitizeFontFace) it may carry rules beyond @font-face. That is
 // deliberate: the URL never leaves the device, `connect-src` rules out a
 // fetch-and-sanitize, and the only page it can restyle is the pasting user's.
-function ensureStylesheet(cssUrl) {
+function ensureStylesheet(cssUrl: string | null | undefined): Promise<boolean> {
   if (!cssUrl) return Promise.resolve(true);
-  if (stylesheetPromises.has(cssUrl)) return stylesheetPromises.get(cssUrl);
+  const cached = stylesheetPromises.get(cssUrl);
+  if (cached) return cached;
 
-  let link = findStylesheet(cssUrl);
-  const promise = new Promise((resolve) => {
+  const existingLink = findStylesheet(cssUrl);
+  const link = existingLink ?? document.createElement('link');
+  if (!existingLink) {
+    link.rel = 'stylesheet';
+    link.href = cssUrl;
+  }
+
+  const promise = new Promise<boolean>((resolve) => {
     const markReady = () => {
       link.dataset.vmuseFontStylesheetReady = 'true';
       resolve(true);
@@ -101,15 +109,9 @@ function ensureStylesheet(cssUrl) {
       resolve(false);
     };
 
-    if (link?.dataset.vmuseFontStylesheetReady === 'true' || link?.sheet) {
+    if (link.dataset.vmuseFontStylesheetReady === 'true' || link.sheet) {
       markReady();
       return;
-    }
-
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = cssUrl;
     }
 
     link.addEventListener('load', markReady, { once: true });
@@ -123,7 +125,7 @@ function ensureStylesheet(cssUrl) {
 }
 
 // Does any tracked font still load `cssUrl`?
-function stylesheetInUse(cssUrl) {
+function stylesheetInUse(cssUrl: string): boolean {
   for (const url of fontStylesheets.values()) {
     if (url === cssUrl) return true;
   }
@@ -133,7 +135,7 @@ function stylesheetInUse(cssUrl) {
 // Drop a font id's web source (its pasted <style>, or its CSS <link> unless
 // another font still loads that URL), so a removed or re-uploaded font can't
 // keep an old face live until reload.
-function releaseFontSources(id) {
+function releaseFontSources(id: string): void {
   fontFaceStyles.get(id)?.remove();
   fontFaceStyles.delete(id);
 
@@ -156,16 +158,18 @@ function releaseFontSources(id) {
 //    document.fonts.load() can find and wait for the font.
 // 2. Then wait for the font file itself to be decoded. The second wait is the
 //    important readiness signal; link load only means the @font-face CSS arrived.
-export async function loadWebFont(font) {
+export async function loadWebFont(font: FontSpec | FontManifest | null | undefined): Promise<boolean> {
   if (!font?.name) return false;
+  const fontFaceCss = 'fontFaceCss' in font ? font.fontFaceCss : undefined;
 
   // Key by source, not just name: an installed "Foo" and a pasted @font-face
   // "Foo" must not share a cached result, and re-pasting a *changed*
   // @font-face under the same display name must bypass the old entry.
   const key = font.cssUrl ? `url:${font.cssUrl}::${font.name}`
-    : font.fontFaceCss ? `css:${font.fontFaceCss}::${font.name}`
+    : fontFaceCss ? `css:${fontFaceCss}::${font.name}`
     : `local::${font.name}`;
-  if (fontPromises.has(key)) return fontPromises.get(key);
+  const cached = fontPromises.get(key);
+  if (cached) return cached;
 
   // Count a repo font as a user of its stylesheet, so removing an upload with
   // the same URL leaves the repo font's <link> in place. Custom fonts are
@@ -188,7 +192,7 @@ export async function loadWebFont(font) {
     // the name (e.g. display name ≠ family in the CSS). System fonts legitimately
     // match nothing, so only web-sourced fonts require a match.
     const faces = await document.fonts.load(`16px ${cssFamily(font.name)}`);
-    const ok = (font.cssUrl || font.fontFaceCss) ? faces.length > 0 : true;
+    const ok = (font.cssUrl || fontFaceCss) ? faces.length > 0 : true;
     // A name mismatch can be fixed by re-uploading under the same display
     // name — don't pin the failure for the whole session.
     if (!ok) fontPromises.delete(key);
@@ -206,10 +210,11 @@ export async function loadWebFont(font) {
 // If widths match, the candidate font is NOT installed. The canvas also sees
 // web fonts loaded into this page, so it can only answer for a name with no
 // web source loaded — prefer isFontInstalled for a real OS-install check.
-let probeCtx = null;
-export function isFontAvailable(fontName) {
+let probeCtx: CanvasRenderingContext2D | null = null;
+export function isFontAvailable(fontName: string): boolean {
   if (!probeCtx) probeCtx = document.createElement('canvas').getContext('2d');
   const ctx = probeCtx;
+  if (!ctx) return false;
   const testStr = 'abcdefghijklmnopqrstuvwxyz0123456789';
   ctx.font = '16px serif';
   const fallbackWidth = ctx.measureText(testStr).width;
@@ -225,7 +230,7 @@ export function isFontAvailable(fontName) {
 // whose regular face is named otherwise ("Foo Book") falls back to the canvas
 // check, which is safe only while no web face of that family is on the page.
 let probeSeq = 0;
-export async function isFontInstalled(fontName) {
+export async function isFontInstalled(fontName: string): Promise<boolean> {
   const name = String(fontName).trim();
   if (!name) return false;
   const compact = name.replace(/\s+/g, '');
@@ -244,21 +249,22 @@ export async function isFontInstalled(fontName) {
   }
 }
 
-function isFontManifest(m) {
-  return !!m && typeof m === 'object'
-    && typeof m.id === 'string' && m.id
-    && typeof m.name === 'string' && m.name
-    && typeof m.stack === 'string' && m.stack
-    && (m.cssUrl == null || typeof m.cssUrl === 'string');
+function isFontManifest(m: unknown): m is FontManifest {
+  if (!m || typeof m !== 'object') return false;
+  const rec = m as Record<string, unknown>;
+  return typeof rec.id === 'string' && !!rec.id
+    && typeof rec.name === 'string' && !!rec.name
+    && typeof rec.stack === 'string' && !!rec.stack
+    && (rec.cssUrl == null || typeof rec.cssUrl === 'string');
 }
 
 // Manifests are fetched in parallel. A missing/malformed one is dropped with a
 // console.error — it must never take the whole app down.
-export async function loadFontManifests(ids) {
+export async function loadFontManifests(ids: readonly string[]): Promise<FontManifest[]> {
   const settled = await Promise.allSettled(
     ids.map(id => fetchJson(`./data/fonts/${id}.json`)),
   );
-  const results = [];
+  const results: FontManifest[] = [];
   settled.forEach((r, i) => {
     if (r.status === 'rejected') {
       console.error(r.reason);
@@ -271,7 +277,7 @@ export async function loadFontManifests(ids) {
   return results;
 }
 
-export async function detectInstalledFonts() {
+export async function detectInstalledFonts(): Promise<FontSpec[]> {
   const found = await Promise.all(LOCAL_FONTS.map(f => isFontInstalled(f.name)));
   return LOCAL_FONTS
     .filter((_, i) => found[i])
@@ -281,12 +287,12 @@ export async function detectInstalledFonts() {
 // Keep ONLY @font-face rules from pasted CSS. Constructable stylesheets ignore
 // @import, and every non-@font-face rule (selectors, background hacks) is dropped,
 // so a paste can't smuggle tracking or layout CSS into the page. '' = nothing valid.
-export function sanitizeFontFace(css) {
+export function sanitizeFontFace(css: string): string {
   try {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
     return Array.from(sheet.cssRules)
-      .filter((r) => r instanceof CSSFontFaceRule)
+      .filter((r): r is CSSFontFaceRule => r instanceof CSSFontFaceRule)
       .map((r) => r.cssText)
       .join('\n');
   } catch {
@@ -294,7 +300,7 @@ export function sanitizeFontFace(css) {
   }
 }
 
-export function installFont(spec) {
+export function installFont(spec: FontInstallInput): FontSpec {
   if (!spec || typeof spec.name !== 'string' || !spec.name.trim()) {
     throw new Error('font spec needs a name');
   }
@@ -317,7 +323,7 @@ export function installFont(spec) {
     fontFaceStyles.set(id, style);
   }
 
-  const font = {
+  const font: FontSpec = {
     id,
     name: spec.name,
     stack: fontStack(spec.name),
@@ -331,19 +337,19 @@ export function installFont(spec) {
 
 // The spec installFont last applied for `id` (a restored or uploaded font), so
 // a failed re-upload can put the working one back.
-export function getInstalledFont(id) {
+export function getInstalledFont(id: string): FontSpec | null {
   return installedSpecs.get(id) || null;
 }
 
 // Undo installFont for `id` in this page only; localStorage is untouched.
-export function uninstallFont(id) {
+export function uninstallFont(id: string): void {
   releaseFontSources(id);
   installedSpecs.delete(id);
 }
 
-function readJsonArray(key) {
+function readJsonArray(key: string): unknown[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) || '[]');
     return Array.isArray(parsed) ? parsed : [];
   } catch (e) {
     console.error(e);
@@ -354,15 +360,20 @@ function readJsonArray(key) {
 // Validated specs from vmuse:custom-fonts. Malformed entries are dropped with a
 // console.error instead of aborting the whole restore; entries stored before
 // ids were persisted get the legacy name-derived id.
-export function readStoredCustomFonts() {
-  const out = [];
+export function readStoredCustomFonts(): Array<FontInstallInput & { id: string }> {
+  const out: Array<FontInstallInput & { id: string }> = [];
   for (const entry of readJsonArray(CUSTOM_FONTS_KEY)) {
-    if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !entry.name.trim()) {
+    if (!entry || typeof entry !== 'object') {
       console.error('vmuse: dropping malformed stored font', entry);
       continue;
     }
-    const id = typeof entry.id === 'string' && entry.id ? entry.id : legacyFontId(entry.name);
-    out.push({ ...entry, id });
+    const rec = entry as Record<string, unknown>;
+    if (typeof rec.name !== 'string' || !rec.name.trim()) {
+      console.error('vmuse: dropping malformed stored font', entry);
+      continue;
+    }
+    const id = typeof rec.id === 'string' && rec.id ? rec.id : legacyFontId(rec.name);
+    out.push({ ...(entry as FontInstallInput), name: rec.name, id });
   }
   return out;
 }
@@ -371,7 +382,7 @@ export function readStoredCustomFonts() {
 // upload dialog calls it only after loadWebFont confirmed the font works, so a
 // broken upload never replaces a working one in storage. Returns false when
 // localStorage refused the write.
-export function saveCustomFont(fontObject) {
+export function saveCustomFont(fontObject: FontSpec): boolean {
   try {
     const existing = readStoredCustomFonts();
     // Replace on re-upload (same id) so the stored spec can't go stale.
@@ -386,13 +397,13 @@ export function saveCustomFont(fontObject) {
   }
 }
 
-export function removeCustomFont(id) {
+export function removeCustomFont(id: string): void {
   uninstallFont(id);
   try {
     const existing = readJsonArray(CUSTOM_FONTS_KEY);
     localStorage.setItem(
       CUSTOM_FONTS_KEY,
-      JSON.stringify(existing.filter(f => f?.id !== id)),
+      JSON.stringify(existing.filter(f => !(f && typeof f === 'object' && (f as { id?: unknown }).id === id))),
     );
   } catch (e) {
     console.error(e);
@@ -402,7 +413,7 @@ export function removeCustomFont(id) {
 // Probe only — persisting is a separate step (persistFoundFont) so that
 // checking a name in the dialog and then cancelling leaves nothing behind.
 // Resolves to null when the font is not installed.
-export async function checkFontByName(fontName) {
+export async function checkFontByName(fontName: string): Promise<FontSpec | null> {
   if (!fontName || typeof fontName !== 'string') return null;
   const trimmed = fontName.trim();
   if (!trimmed) return null;
@@ -424,10 +435,10 @@ export async function checkFontByName(fontName) {
   };
 }
 
-export function persistFoundFont(font) {
+export function persistFoundFont(font: FontSpec): void {
   try {
     const existing = readJsonArray(FOUND_FONTS_KEY);
-    if (!existing.find(f => f?.id === font.id)) {
+    if (!existing.find(f => f && typeof f === 'object' && (f as { id?: unknown }).id === font.id)) {
       existing.push({ id: font.id, name: font.name, stack: font.stack, cssUrl: null, installed: true });
       localStorage.setItem(FOUND_FONTS_KEY, JSON.stringify(existing));
     }
@@ -436,18 +447,22 @@ export function persistFoundFont(font) {
   }
 }
 
-export function restoreFoundFonts() {
+export function restoreFoundFonts(): FontSpec[] {
   return readJsonArray(FOUND_FONTS_KEY)
-    .filter(f => f && typeof f.id === 'string' && f.id && typeof f.name === 'string' && f.name)
+    .filter((f): f is { id: string; name: string } => {
+      if (!f || typeof f !== 'object') return false;
+      const rec = f as Record<string, unknown>;
+      return typeof rec.id === 'string' && !!rec.id && typeof rec.name === 'string' && !!rec.name;
+    })
     .map(f => ({ id: f.id, name: f.name, stack: fontStack(f.name), cssUrl: null, installed: true }));
 }
 
-export function removeFoundFont(id) {
+export function removeFoundFont(id: string): void {
   try {
     const existing = readJsonArray(FOUND_FONTS_KEY);
     localStorage.setItem(
       FOUND_FONTS_KEY,
-      JSON.stringify(existing.filter(f => f?.id !== id)),
+      JSON.stringify(existing.filter(f => !(f && typeof f === 'object' && (f as { id?: unknown }).id === id))),
     );
   } catch (e) {
     console.error(e);

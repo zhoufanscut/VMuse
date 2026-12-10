@@ -20,7 +20,7 @@ that re-render. That's the whole app.
 - **Font / Theme / Language** — the three asset kinds. A theme is **VSCode theme JSON**
   (`colors` + `tokenColors`). A language pairs a manifest with a **sample** code file.
 - **Preview** — the rendered code block in the center pane (`renderPreview()` in
-  `src/preview.js`). The app's single visual output.
+  `src/preview.ts`). The app's single visual output.
 
 ## Identity & data
 
@@ -30,7 +30,7 @@ that re-render. That's the whole app.
 - **Manifest** — the small JSON describing a font or language. Font: `id`, `name`, `stack`,
   optional `cssUrl`/`credits`. Language: `id`, `label`, `shikiLang`,
   `sample`, `summary`. (Themes have no manifest — the theme JSON *is* the asset.)
-- **catalog** — the in-memory set of valid ids (`{fonts, themes, languages}`) in `state.js`.
+- **catalog** — the in-memory set of valid ids (`{fonts, themes, languages}`) in `src/state.ts`.
   Every `setState` validates against it; an unknown id falls back to the default (or the
   first catalog entry if the default is missing) with a `console.error`. Runtime
   adds/removes must keep it in sync (`extendCatalog`/`removeFromCatalog`) or a freshly
@@ -49,18 +49,18 @@ that re-render. That's the whole app.
   committed repo themes are currently light themes Shiki doesn't ship.
 - **Installed / found font** — a font already on the visitor's machine: either auto-detected
   from the `LOCAL_FONTS` list or *found* by the user typing its name. `isFontInstalled`
-  (`fonts.js`) checks with a `local()`-only `FontFace` (canvas fallback only when no web face of that
+  (`src/fonts.ts`) checks with a `local()`-only `FontFace` (canvas fallback only when no web face of that
   family is loaded), so web fonts never count. No download
   needed. Found ids keep the real name, except `custom-…` becomes `found-custom-…`.
 - **Custom font / theme** — a runtime upload (URL, `@font-face`, or theme JSON). Its id gets a
-  **`custom-` prefix** (`slugify()` in `ui/uploaders.js`) so it can't shadow a repo id — repo
+  **`custom-` prefix** (`slugify()` in `src/ui/uploaders.ts`) so it can't shadow a repo id — repo
   files must never use that prefix (CI rejects them). For themes there are two layers: the
   persisted *custom theme* vs its live in-memory *runtime theme* (`runtimeThemes` /
-  `getRuntimeTheme`), registered with Shiki via `loadRuntimeTheme` in `themes.js`.
+  `getRuntimeTheme`), registered with Shiki via `loadRuntimeTheme` in `src/themes.ts`.
 
 ## State
 
-- **State store** — the pub/sub store in `src/state.js`: `getState` (read a copy), `setState`
+- **State store** — the pub/sub store in `src/state.ts`: `getState` (read a copy), `setState`
   (write + persist + notify), `subscribe` (fires immediately, then on change). Defaults:
   `jetbrains-mono` / `one-dark-pro` / `python`.
 - **State precedence** — `URL hash > localStorage > defaults`. On load the hash wins; on
@@ -72,7 +72,7 @@ that re-render. That's the whole app.
 
 ## Rendering
 
-- **Highlighter** — the Shiki instance (`src/themes.js`, pinned `shiki@4.5.0`), created once and
+- **Highlighter** — the Shiki instance (`src/themes.ts`, pinned `shiki@4.5.0`), created once and
   reused via the cached `getHighlighter()` promise. Loaded from `esm.sh` through a dynamic
   `import()` so a CDN failure surfaces as "Failed to start". Runs Shiki's JavaScript regex
   engine, so no Oniguruma WASM is loaded.
@@ -81,35 +81,38 @@ that re-render. That's the whole app.
   by `ensureCommentStyleTheme` so the "Italic comments" toggle wins over the theme's own rule.
 - **Theme name override** — before handing a custom theme to Shiki, do `{ ...raw, name: id }`
   so Shiki, the hash, and `localStorage` agree on the canonical id. **Critical invariant.**
-- **Render token / race guard** — `renderToken` in `preview.js`: each render grabs a token and
+- **Render token / race guard** — `renderToken` in `src/preview.ts`: each render grabs a token and
   bails if a newer one started, so out-of-order async renders never paint.
 
 ## UI
 
 - **Pill** — a selectable chip: a font/theme in a **sidebar** (fonts left, themes right) or a
   language in the **lang tabs**. Custom pills are removable (the "×", or Delete on the focused
-  pill); `search.js` scores the fuzzy filter and `ui/pill.js` holds the shared pill helpers
+  pill); `src/ui/search.ts` scores the fuzzy filter and `src/ui/pill.ts` holds the shared pill helpers
   (remove button, search box, roving tabindex — one Tab stop per list — and Arrow/Home/End
   navigation).
 - **Uploader dialog** — the *Add Font* / *Add Theme* modals that create runtime assets. Theme
-  JSON is checked by `validateTheme()` (`src/theme-validate.mjs`): hex-only colors block CSS
+  JSON is checked by `validateTheme()` (`src/theme-validate.ts`): hex-only colors block CSS
   injection through Shiki's inline styles, and each `tokenColors` rule must be an object with a
   string or string-array `scope`. The same function validates committed repo themes
   in CI.
 - **Export** — turns the current setup into a paste-ready VS Code `settings.json` plus the theme
-  wrapped as a tiny extension (`ui/export.js`), installed with "Developer: Install Extension
+  wrapped as a tiny extension (`src/ui/export.ts`), installed with "Developer: Install Extension
   from Location…". Its comment override uses the same `COMMENT_STYLE_SCOPES` as the preview.
 
 ## Build & deploy
 
-- **No-build-step** — plain HTML + vanilla ES modules + JSON. No bundler/tests/linter; Shiki
-  loads at runtime from `esm.sh`. Deployed as GitHub Pages from the repo root.
-- **`rebuild-index.mjs`** — the only script: validates every asset (ids, required string
+- **TypeScript + `tsc`** — browser source is written in strict TypeScript (`src/**/*.ts` +
+  `src/types.d.ts`) and compiled by `tsc` into `dist/` (gitignored) as plain ES modules; no
+  bundler, no tests, no linter, and zero runtime npm dependencies (Shiki loads at runtime from
+  `esm.sh`). Deployed to GitHub Pages via GitHub Actions (`.github/workflows/ci-deploy.yml`).
+- **`rebuild-index.mjs`** — the data script: validates every asset (ids, required string
   fields, https URLs, sample paths, theme colors) and regenerates `_index.json`. `--check`
-  validates without writing (PR CI). Node 18+ (CI runs 24), zero deps, runnable from any
-  directory.
+  validates without writing (PR CI). Node 22.18+ / 24+ (native TypeScript type stripping; CI
+  runs 24), zero deps, runnable from any directory.
 - **`.nojekyll`** — the empty root file that stops Jekyll dropping `_`-prefixed files
-  (`_index.json`, `_builtin.json`). Without it the app won't boot.
+  (`_index.json`, `_builtin.json`). Included in the Pages artifact with
+  `include-hidden-files: true`; without it the app won't boot.
 
 ---
 

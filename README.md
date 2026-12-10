@@ -6,7 +6,7 @@ VMuse lets you preview a coding font, a color theme, and a programming language 
 
 It's a toy I built for myself, because I kept agonizing over editor fonts and themes and wanted a quick way to try combinations without installing anything. If you find it fun or useful too, that makes me happy.
 
-No build step, no `npm install`, no backend — just HTML, a handful of ES modules, and JSON files. Fonts stream from CDNs, themes render through [Shiki](https://shiki.style), and the whole thing deploys as static files on GitHub Pages.
+TypeScript compiled with `tsc` (`dist/` is gitignored), zero runtime dependencies, no bundler, no backend — just HTML, ES modules, and JSON files. Fonts stream from CDNs, themes render through [Shiki](https://shiki.style), and the whole thing deploys as static files on GitHub Pages via GitHub Actions.
 
 ## What you can do
 
@@ -73,17 +73,19 @@ CI does this automatically on push, so in a PR you can skip it — it's just han
 ## Run it locally
 
 ```bash
+npm install
+npm run build                    # or `npm run watch` while editing src/
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. Any static server works; `file://` does **not** (the browser blocks `fetch()` for modules and data). Node 18+ if you want to run the rebuild script (CI uses 24).
+Then open http://localhost:8000. Any static server works; `file://` does **not** (the browser blocks `fetch()` for modules and data). Node 22.18+ / 24+ is required (for `tsc` and native TypeScript type stripping in `rebuild-index.mjs`; CI uses 24).
 
 ## How it's built
 
-`index.html` boots `src/main.js`, which wires up a small pub/sub store, the Shiki highlighter, font loading, and the UI. State syncs to both `localStorage` and the URL hash, and that's the whole thing.
+`index.html` boots `dist/main.js` (compiled from `src/main.ts`), which wires up a small pub/sub store, the Shiki highlighter, font loading, and the UI. State syncs to both `localStorage` and the URL hash, and that's the whole thing.
 
 If you want the wiring details — the invariants, the boot order, the gotchas I learned the hard way — they live in [AGENTS.md](AGENTS.md).
 
 ## Deploying
 
-It's a static site, so GitHub Pages from the repo root just works. The one requirement is the empty `.nojekyll` file at the root, which stops Jekyll from eating the `_index.json` and `_builtin.json` files. Push to `main`, CI rebuilds the catalog, Pages redeploys.
+GitHub Actions (`.github/workflows/ci-deploy.yml`) validates `data/`, regenerates `data/_index.json`, compiles `src/` to `dist/`, and deploys the static bundle to GitHub Pages (with `.nojekyll` included so `_index.json` and `_builtin.json` aren't stripped). Push to `main` and CI updates the catalog and redeploys.

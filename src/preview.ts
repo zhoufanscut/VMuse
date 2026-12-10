@@ -1,6 +1,6 @@
 // vmuse/preview — preview block renderer with race-condition guard.
 //
-// CSS-only fast path: the main.js subscriber detects when only `size` and/or
+// CSS-only fast path: the src/main.ts subscriber detects when only `size` and/or
 // `ligatures` changed (font/theme/lang/italic unchanged) and calls
 // applyPreviewStyle() — a pure style update — instead of re-invoking
 // renderPreview() and re-tokenizing.
@@ -8,10 +8,25 @@
 import { highlight, ensureCustomTheme, ensureCommentStyleTheme, getKnownTheme, isDarkTheme } from './themes.js';
 import { loadWebFont } from './fonts.js';
 import { loadSample } from './languages.js';
+import type { FontSpec, LanguageManifest } from './types.js';
 
 let renderToken = 0;
 
-export async function renderPreview({ font, theme, lang, langManifest, size, ligatures, italic, container, builtinThemes }) {
+export interface RenderPreviewOptions {
+  font: FontSpec | undefined;
+  theme: string;
+  lang: string;
+  langManifest: LanguageManifest;
+  size: number;
+  ligatures: boolean;
+  italic: boolean;
+  container: HTMLElement;
+  builtinThemes?: ReadonlySet<string>;
+}
+
+export async function renderPreview({
+  font, theme, lang, langManifest, size, ligatures, italic, container, builtinThemes,
+}: RenderPreviewOptions): Promise<void> {
   const token = ++renderToken;
   // The manifest id (e.g. "csharp") is not always Shiki's language id. Use the
   // declared shikiLang when present; fall back to the id for the common case.
@@ -41,13 +56,13 @@ export async function renderPreview({ font, theme, lang, langManifest, size, lig
   // Resolve the page chrome (theme background + light/dark mode) now, but
   // apply it only after the race guard below: a stale render must not repaint
   // the chrome of a theme the user has already moved away from.
-  let chrome = null;
+  let chrome: { bg: string; dark: boolean } | null = null;
   try {
     const [themeObj, dark] = await Promise.all([getKnownTheme(theme), isDarkTheme(theme)]);
     chrome = { bg: themeObj?.bg || '#1a1a2e', dark };
   } catch { /* keep the current chrome */ }
 
-  let code;
+  let code: string;
   try {
     code = await loadSample(langManifest);
   } catch (e) {
@@ -55,7 +70,7 @@ export async function renderPreview({ font, theme, lang, langManifest, size, lig
     code = `// Sample unavailable — could not load ${langManifest?.sample || 'the sample file'}`;
   }
 
-  let html;
+  let html: string;
   try {
     html = await highlight(code, shikiLang, renderTheme);
   } catch (e) {
@@ -76,17 +91,22 @@ export async function renderPreview({ font, theme, lang, langManifest, size, lig
   applyFontStyles({ container, font, size, ligatures });
 }
 
-function previewTargets(container) {
+function previewTargets(container: HTMLElement): HTMLElement[] {
   return [
     container,
     container.querySelector('.shiki'),
     container.querySelector('.shiki code'),
     container.querySelector('pre'),
     container.querySelector('code'),
-  ].filter(Boolean);
+  ].filter((el): el is HTMLElement => el instanceof HTMLElement);
 }
 
-function applyFontStyles({ container, font, size, ligatures }) {
+function applyFontStyles({ container, font, size, ligatures }: {
+  container: HTMLElement;
+  font: FontSpec | undefined;
+  size: number;
+  ligatures: boolean;
+}): void {
   if (!container || !font) return;
   for (const target of previewTargets(container)) {
     target.style.fontFamily = font.stack;
@@ -95,7 +115,10 @@ function applyFontStyles({ container, font, size, ligatures }) {
 }
 
 // CSS-only fast path: size and ligatures need no re-highlight.
-export function applyPreviewStyle(container, { size, ligatures }) {
+export function applyPreviewStyle(container: HTMLElement, { size, ligatures }: {
+  size: number;
+  ligatures: boolean;
+}): void {
   if (!container) return;
   for (const target of previewTargets(container)) {
     target.style.fontSize = size + 'px';
@@ -103,7 +126,7 @@ export function applyPreviewStyle(container, { size, ligatures }) {
   container.classList.toggle('no-liga', !ligatures);
 }
 
-function escapeHtml(s) {
+function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }

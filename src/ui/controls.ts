@@ -1,6 +1,13 @@
 import { getState, setState, subscribe } from '../state.js';
+import type { LanguageManifest } from '../types.js';
 
-export function mountControls({ controlsBar, langTabsContainer, langManifests, onExport, previewId }) {
+export function mountControls({ controlsBar, langTabsContainer, langManifests, onExport, previewId }: {
+  controlsBar: HTMLElement;
+  langTabsContainer: HTMLElement;
+  langManifests: readonly LanguageManifest[];
+  onExport?: () => void;
+  previewId?: string;
+}): void {
   const state = getState();
 
   const sizeLabel = document.createElement('label');
@@ -57,8 +64,8 @@ export function mountControls({ controlsBar, langTabsContainer, langManifests, o
 
   // Language tabs: roving tabindex (the selected tab is the single Tab stop),
   // Arrow/Home/End move focus, Enter/Space activate (native button behavior).
-  const tabMap = new Map();
-  const tabs = [];
+  const tabMap = new Map<string, HTMLButtonElement>();
+  const tabs: HTMLButtonElement[] = [];
   for (const manifest of langManifests) {
     const tab = document.createElement('button');
     tab.type = 'button';
@@ -76,7 +83,7 @@ export function mountControls({ controlsBar, langTabsContainer, langManifests, o
 
     tab.addEventListener('keydown', (e) => {
       const i = tabs.indexOf(tab);
-      let target = null;
+      let target: HTMLButtonElement | null = null;
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') target = tabs[(i + 1) % tabs.length];
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') target = tabs[(i - 1 + tabs.length) % tabs.length];
       else if (e.key === 'Home') target = tabs[0];

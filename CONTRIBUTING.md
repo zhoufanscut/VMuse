@@ -16,7 +16,7 @@ One small reserved-word note: ids starting with `custom-` belong to the in-brows
 
 ## CI
 
-You don't have to run anything — every PR runs `node scripts/rebuild-index.mjs --check` to make sure the files are shaped right, and the catalog regenerates itself once things land on `main`. If you'd rather check locally first:
+You don't have to run anything — every PR runs `node scripts/rebuild-index.mjs --check` to make sure the files are shaped right, and the catalog regenerates itself once things land on `main`. Data-only checks need no `npm install` (only Node 22.18+ / 24+ locally):
 
 ```bash
 node scripts/rebuild-index.mjs --check

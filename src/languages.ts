@@ -1,22 +1,24 @@
 import { fetchJson, fetchText } from './util.js';
+import type { LanguageManifest } from './types.js';
 
-const sampleCache = new Map();
+const sampleCache = new Map<string, string>();
 
-function isLanguageManifest(m) {
-  return !!m && typeof m === 'object'
-    && typeof m.id === 'string' && m.id
-    && typeof m.label === 'string' && m.label
-    && typeof m.shikiLang === 'string' && m.shikiLang
-    && typeof m.sample === 'string' && m.sample;
+function isLanguageManifest(m: unknown): m is LanguageManifest {
+  if (!m || typeof m !== 'object') return false;
+  const rec = m as Record<string, unknown>;
+  return typeof rec.id === 'string' && !!rec.id
+    && typeof rec.label === 'string' && !!rec.label
+    && typeof rec.shikiLang === 'string' && !!rec.shikiLang
+    && typeof rec.sample === 'string' && !!rec.sample;
 }
 
 // Manifests are fetched in parallel. A missing/malformed one is dropped with a
 // console.error — it must never take the whole app down.
-export async function loadLanguageManifests(ids) {
+export async function loadLanguageManifests(ids: readonly string[]): Promise<LanguageManifest[]> {
   const settled = await Promise.allSettled(
     ids.map(id => fetchJson(`./data/languages/${id}.json`)),
   );
-  const results = [];
+  const results: LanguageManifest[] = [];
   settled.forEach((r, i) => {
     if (r.status === 'rejected') {
       console.error(r.reason);
@@ -34,9 +36,10 @@ export async function loadLanguageManifests(ids) {
 // Cache by manifest.id — don't re-fetch on tab re-activation. A failed fetch
 // throws (nothing is cached) so the preview can say what went wrong instead
 // of silently rendering an empty block.
-export async function loadSample(manifest) {
-  if (sampleCache.has(manifest.id)) {
-    return sampleCache.get(manifest.id);
+export async function loadSample(manifest: LanguageManifest): Promise<string> {
+  const cached = sampleCache.get(manifest.id);
+  if (cached !== undefined) {
+    return cached;
   }
   const text = await fetchText('./' + manifest.sample);
   sampleCache.set(manifest.id, text);

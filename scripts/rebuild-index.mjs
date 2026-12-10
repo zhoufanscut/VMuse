@@ -1,12 +1,12 @@
 // Validates every asset under data/ and (unless --check) regenerates
 // data/_index.json. Zero dependencies (only node:fs, node:path, node:url);
-// Node 18+, CI runs 24. Paths resolve against the repo root, so it can be run
-// from any working directory.
+// Node 22.18+ / 24+ (native TypeScript type stripping), CI runs 24. Paths
+// resolve against the repo root, so it can be run from any working directory.
 
 import { readdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { validateTheme } from '../src/theme-validate.mjs';
+import { validateTheme } from '../src/theme-validate.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CHECK = process.argv.includes('--check');

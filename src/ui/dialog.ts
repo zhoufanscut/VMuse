@@ -4,8 +4,15 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 
 let dialogSeq = 0;
 
+export interface DialogElements {
+  dialog: HTMLDialogElement;
+  title: HTMLHeadingElement;
+  body: HTMLDivElement;
+  footer: HTMLDivElement;
+}
+
 // Build a stroke-based inline SVG icon (no external resource; CSP-safe).
-export function svgIcon(paths, size = 24) {
+export function svgIcon(paths: readonly string[], size = 24): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', String(size));
@@ -27,7 +34,7 @@ export function svgIcon(paths, size = 24) {
 // A modal <dialog> with header (title + close), scrollable body, and footer.
 // Closes on backdrop click. Caller appends content to body/footer and calls
 // dialog.showModal(); remove-on-close is the caller's responsibility.
-export function createDialog() {
+export function createDialog(): DialogElements {
   const dialog = document.createElement('dialog');
   dialog.className = 'upload-dialog';
 
@@ -74,7 +81,7 @@ export function createDialog() {
 
   // A file dropped anywhere in the dialog but a drop zone (e.g. on the JSON
   // textarea) must not navigate the tab to that file.
-  for (const type of ['dragover', 'drop']) {
+  for (const type of ['dragover', 'drop'] as const) {
     dialog.addEventListener(type, (e) => e.preventDefault());
   }
 

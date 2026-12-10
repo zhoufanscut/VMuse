@@ -7,11 +7,11 @@ import {
 } from './pill.js';
 import { removeCustomTheme } from './uploaders.js';
 
-async function extractSwatches(themeName) {
+async function extractSwatches(themeName: string): Promise<string[]> {
   try {
     const theme = await getKnownTheme(themeName);
-    const colors = [];
-    const seen = new Set();
+    const colors: string[] = [];
+    const seen = new Set<string>();
     const rules = theme.tokenColors || theme.settings || [];
     for (const rule of rules) {
       const fg = rule.settings?.foreground;
@@ -30,24 +30,27 @@ async function extractSwatches(themeName) {
 // State is captured per-mount in this closure (no module singleton).
 // `themes` lists the ids that are always present (Shiki built-ins + repo
 // themes); custom pills arrive later through addCustomThemePill.
-export function mountThemesSidebar({ container, themes }) {
+export function mountThemesSidebar({ container, themes }: {
+  container: HTMLElement;
+  themes: readonly string[];
+}): { addCustomThemePill: (id: string) => void } {
   const ul = document.createElement('ul');
   ul.setAttribute('role', 'listbox');
   ul.setAttribute('aria-label', 'Themes');
 
-  const pills = new Map(); // id → li
+  const pills = new Map<string, HTMLLIElement>(); // id → li
   const pillEls = () => [...pills.values()];
   const selectedEl = () => pills.get(getState().theme) || null;
   let searchQuery = '';
 
-  function applyFilter() {
+  function applyFilter(): void {
     for (const [id, pill] of pills) {
       pill.hidden = !!searchQuery && fuzzyScore(searchQuery, id) <= 0;
     }
     syncTabStops(pillEls(), selectedEl());
   }
 
-  function removeTheme(id) {
+  function removeTheme(id: string): void {
     const pill = pills.get(id);
     if (pill) { pill.remove(); pills.delete(id); }
     removeCustomTheme(id);
@@ -60,7 +63,7 @@ export function mountThemesSidebar({ container, themes }) {
     }
   }
 
-  function createThemePill(id, isCustom) {
+  function createThemePill(id: string, isCustom: boolean): void {
     if (pills.has(id)) return;
 
     const li = document.createElement('li');
@@ -95,7 +98,7 @@ export function mountThemesSidebar({ container, themes }) {
     pillMeta.appendChild(swatchStrip);
 
     // Custom uploads (custom- prefix, stored in vmuse:custom-themes) are removable.
-    let removeBtn = null;
+    let removeBtn: HTMLButtonElement | null = null;
     if (isCustom) {
       removeBtn = createRemoveButton(
         `Remove custom theme "${id}"?`,
@@ -131,14 +134,14 @@ export function mountThemesSidebar({ container, themes }) {
         swatches.forEach((color, i) => {
           if (spans[i]) spans[i].style.backgroundColor = color;
         });
-      } catch (err) {
+      } catch {
         badge.className = 'badge-error';
         badge.textContent = 'ERR';
       }
     })();
   }
 
-  function addCustomThemePill(id) {
+  function addCustomThemePill(id: string): void {
     // Re-upload with the same id: rebuild the pill so the DARK/LIGHT badge and
     // swatches reflect the new theme JSON instead of the stale one.
     const existing = pills.get(id);
@@ -149,8 +152,8 @@ export function mountThemesSidebar({ container, themes }) {
     const pill = pills.get(id);
     const sortedIds = [...pills.keys()].sort((a, b) => a.localeCompare(b));
     const idx = sortedIds.indexOf(id);
-    if (idx < sortedIds.length - 1) {
-      const afterPill = pills.get(sortedIds[idx + 1]);
+    if (pill && idx < sortedIds.length - 1) {
+      const afterPill = pills.get(sortedIds[idx + 1]) ?? null;
       ul.insertBefore(pill, afterPill);
     }
 
@@ -185,7 +188,7 @@ export function mountThemesSidebar({ container, themes }) {
   addWrap.appendChild(addButton);
   container.appendChild(addWrap);
 
-  let lastSelected = null;
+  let lastSelected: HTMLLIElement | null = null;
   subscribe((state) => {
     for (const [id, pill] of pills.entries()) {
       pill.setAttribute('aria-selected', state.theme === id ? 'true' : 'false');

@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "build:prod": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc --sourceMap false",
+    "watch": "tsc --watch",
+    "check:data": "node scripts/rebuild-index.mjs --check",
+    "rebuild-index": "node scripts/rebuild-index.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}

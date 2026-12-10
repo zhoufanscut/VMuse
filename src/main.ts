@@ -14,8 +14,21 @@ import { mountThemesSidebar } from './ui/sidebar-themes.js';
 import { mountControls } from './ui/controls.js';
 import { mountUploaders, restoreCustom, getRuntimeTheme, readStoredCustomThemes } from './ui/uploaders.js';
 import { showExportDialog } from './ui/export.js';
+import type {
+  AddOptions,
+  AppState,
+  FontManifest,
+  FontSpec,
+  RawTheme,
+  RepoIndex,
+  ThemeAddedInfo,
+} from './types.js';
 
-function failBoot(message) {
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function failBoot(message: string): void {
   const overlay = document.getElementById('boot-overlay');
   if (overlay) {
     overlay.textContent = `Failed to start: ${message}`;
@@ -23,10 +36,24 @@ function failBoot(message) {
   }
 }
 
+function requireEl(selector: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) throw new Error(`missing required container: ${selector}`);
+  return el;
+}
+
+function isRepoIndex(index: unknown): index is RepoIndex {
+  if (!index || typeof index !== 'object') return false;
+  const rec = index as Record<string, unknown>;
+  return (['fonts', 'themes', 'languages'] as const).every(
+    k => Array.isArray(rec[k]) && rec[k].every(id => typeof id === 'string'),
+  );
+}
+
 try {
   // Fetch the built-in theme list once and hand it to the highlighter; later
   // no-arg getHighlighter() calls reuse the cached promise.
-  const builtinThemeIds = await fetchJson('./data/themes/_builtin.json');
+  const builtinThemeIds = await fetchJson<string[]>('./data/themes/_builtin.json');
   if (!Array.isArray(builtinThemeIds) || !builtinThemeIds.every(s => typeof s === 'string')) {
     throw new Error('data/themes/_builtin.json must be an array of theme names');
   }
@@ -42,11 +69,11 @@ try {
   // everything else; it never rejects.
   const installedFontsReady = detectInstalledFonts();
 
-  const index = await fetchJson('./data/_index.json', { cache: 'no-store' });
-  if (!index || typeof index !== 'object' ||
-      !['fonts', 'themes', 'languages'].every(k => Array.isArray(index[k]) && index[k].every(id => typeof id === 'string'))) {
+  const rawIndex = await fetchJson('./data/_index.json', { cache: 'no-store' });
+  if (!isRepoIndex(rawIndex)) {
     throw new Error('data/_index.json is malformed — run `node scripts/rebuild-index.mjs`');
   }
+  const index = rawIndex;
 
   const [fontManifests, langManifests] = await Promise.all([
     loadFontManifests(index.fonts),
@@ -70,10 +97,9 @@ try {
     if (installedFonts.some(inst => inst.id === f.id) || manifestIds.has(f.id)) continue;
     installedFonts.push({ ...f, userAdded: true });
   }
-  const allFonts = [...installedFonts, ...fontManifests];
+  const allFonts: Array<FontSpec | FontManifest> = [...installedFonts, ...fontManifests];
 
-  function rememberFont(font) {
-    if (!font) return font;
+  function rememberFont(font: FontSpec): FontSpec {
     const idx = allFonts.findIndex(f => f.id === font.id);
     if (idx >= 0) allFonts[idx] = font; // re-upload: refresh the stored spec
     else allFonts.push(font);
@@ -89,11 +115,11 @@ try {
   // subscribers even when the value is unchanged).
   // Found fonts never carry a custom- id (checkFontByName maps an installed
   // "Custom …" to found-custom-…), so a custom- id is always a dialog upload.
-  function onFontAdded(font, { fresh = false } = {}) {
+  function onFontAdded(font: FontSpec, { fresh = false }: AddOptions = {}): void {
     if (font.userAdded && !font.id.startsWith('custom-')) {
       // The Installed tab can name a font VMuse already lists (a repo font or an
       // auto-detected one). Don't shadow that pill or persist a duplicate.
-      const shipped = allFonts.find(f => f.id === font.id && !f.userAdded);
+      const shipped = allFonts.find(f => f.id === font.id && !('userAdded' in f && f.userAdded));
       if (shipped) {
         if (fresh) setState({ font: shipped.id });
         return;
@@ -104,7 +130,7 @@ try {
     fontsSidebar.addCustomFontPill(rememberFont(font));
     if (fresh || getState().font === font.id) setState({ font: font.id });
   }
-  function onThemeAdded({ id }, { fresh = false } = {}) {
+  function onThemeAdded({ id }: ThemeAddedInfo, { fresh = false }: AddOptions = {}): void {
     extendCatalog('themes', id);
     themesSidebar.addCustomThemePill(id);
     if (fresh || getState().theme === id) setState({ theme: id });
@@ -128,11 +154,11 @@ try {
     languages: langManifests.map(l => l.id),
   });
 
-  const sidebarFonts = document.querySelector('.sidebar-fonts');
-  const sidebarThemes = document.querySelector('.sidebar-themes');
-  const controlsBar = document.querySelector('.controls-bar');
-  const langTabs = document.querySelector('.lang-tabs');
-  const previewPane = document.querySelector('.preview-pane');
+  const sidebarFonts = requireEl('.sidebar-fonts');
+  const sidebarThemes = requireEl('.sidebar-themes');
+  const controlsBar = requireEl('.controls-bar');
+  const langTabs = requireEl('.lang-tabs');
+  const previewPane = requireEl('.preview-pane');
 
   const fontsSidebar = mountFontsSidebar({ container: sidebarFonts, manifests: fontManifests, installedFonts });
 
@@ -167,24 +193,25 @@ try {
     return langManifests.find(m => m.id === state.lang) || langManifests[0];
   }
 
-  function currentFontManifest() {
+  function currentFontManifest(): FontSpec | undefined {
     const state = getState();
-    return allFonts.find(f => f.id === state.font) || allFonts[0];
+    const match = allFonts.find(f => f.id === state.font) || allFonts[0];
+    return match ? { ...match, cssUrl: match.cssUrl ?? null } : undefined;
   }
 
   // Best available source for a theme's JSON: a runtime upload, the original
   // repo file (highest fidelity), or Shiki's normalized built-in.
-  async function resolveThemeJson(id) {
+  async function resolveThemeJson(id: string): Promise<RawTheme | null> {
     const runtime = getRuntimeTheme(id);
     if (runtime) return runtime;
     if (index.themes.includes(id)) {
-      try { return await fetchJson(`./data/themes/${id}.json`); } catch (e) { console.error(e); }
+      try { return await fetchJson<RawTheme>(`./data/themes/${id}.json`); } catch (e) { console.error(e); }
     }
     return getKnownTheme(id);
   }
 
   let booted = false;
-  let prev = null;
+  let prev: AppState | null = null;
   let inFlight = 0;
 
   subscribe(async (s) => {
@@ -220,7 +247,7 @@ try {
       // bug worth seeing. Before boot it would otherwise leave the overlay
       // spinning forever.
       console.error(e);
-      if (!booted) failBoot(e.message);
+      if (!booted) failBoot(errorMessage(e));
       return;
     } finally {
       inFlight--;
@@ -233,5 +260,5 @@ try {
   });
 } catch (e) {
   console.error(e);
-  failBoot(e.message);
+  failBoot(errorMessage(e));
 }

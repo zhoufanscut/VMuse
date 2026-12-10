@@ -3,9 +3,17 @@ import {
   checkFontByName, sanitizeFontFace, readStoredCustomFonts,
 } from '../fonts.js';
 import { loadRuntimeTheme } from '../themes.js';
-import { validateTheme } from '../theme-validate.mjs';
+import { validateTheme } from '../theme-validate.js';
 import { CUSTOM_THEMES_KEY } from '../keys.js';
 import { createDialog, svgIcon } from './dialog.js';
+import type {
+  AddOptions,
+  FontInstallInput,
+  FontSpec,
+  RawTheme,
+  StoredCustomTheme,
+  ThemeAddedInfo,
+} from '../types.js';
 
 // Larger files are almost certainly not a theme, and would blow the
 // localStorage quota anyway.
@@ -16,7 +24,11 @@ const MAX_FONT_NAME = 100;
 // How long the font dialog waits for an upload to load before giving up.
 const FONT_LOAD_TIMEOUT_MS = 15000;
 
-function hash(s) {
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function hash(s: string): string {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return h.toString(36);
@@ -28,7 +40,7 @@ function hash(s) {
 // with no letters or digits at all gets a short hash, so no two uploads ever
 // collapse onto a bare "custom-" id. Non-string names never get here (theme
 // JSON is validated first, font names come from text inputs).
-export function slugify(name) {
+export function slugify(name: string): string {
   const text = typeof name === 'string' ? name : '';
   let slug = text.normalize('NFKC').toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
@@ -37,9 +49,22 @@ export function slugify(name) {
   return 'custom-' + slug;
 }
 
+interface FieldResult<T extends HTMLInputElement | HTMLTextAreaElement> {
+  wrap: HTMLLabelElement;
+  control: T;
+  head: HTMLDivElement;
+}
+
 // A labelled input/textarea field. Returns the wrapper, the control, and the
 // label head row (so callers can append an example button to it).
-function makeField({ label, placeholder = '', multiline = false, rows = 5 }) {
+function makeField(opts: { label: string; placeholder?: string; multiline: true; rows?: number }): FieldResult<HTMLTextAreaElement>;
+function makeField(opts: { label: string; placeholder?: string; multiline?: false; rows?: number }): FieldResult<HTMLInputElement>;
+function makeField({ label, placeholder = '', multiline = false, rows = 5 }: {
+  label: string;
+  placeholder?: string;
+  multiline?: boolean;
+  rows?: number;
+}): FieldResult<HTMLInputElement | HTMLTextAreaElement> {
   const wrap = document.createElement('label');
   wrap.className = 'field';
 
@@ -49,16 +74,22 @@ function makeField({ label, placeholder = '', multiline = false, rows = 5 }) {
   span.textContent = label;
   head.appendChild(span);
 
-  const control = document.createElement(multiline ? 'textarea' : 'input');
-  if (multiline) control.rows = rows;
-  else control.type = 'text';
-  control.placeholder = placeholder;
+  if (multiline) {
+    const control = document.createElement('textarea');
+    control.rows = rows;
+    control.placeholder = placeholder;
+    wrap.append(head, control);
+    return { wrap, control, head };
+  }
 
+  const control = document.createElement('input');
+  control.type = 'text';
+  control.placeholder = placeholder;
   wrap.append(head, control);
   return { wrap, control, head };
 }
 
-function addExampleButton(head, fill) {
+function addExampleButton(head: HTMLElement, fill: () => void): void {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'dialog-example-btn';
@@ -70,7 +101,7 @@ function addExampleButton(head, fill) {
   head.appendChild(btn);
 }
 
-function makePanel(id) {
+function makePanel(id: string): HTMLDivElement {
   const panel = document.createElement('div');
   panel.className = 'dialog-panel';
   panel.id = `${id}-panel`;
@@ -79,12 +110,12 @@ function makePanel(id) {
   return panel;
 }
 
-function makeStatus() {
+function makeStatus(): { status: HTMLDivElement; setStatus: (msg: string, kind: string | null) => void } {
   const status = document.createElement('div');
   status.className = 'dialog-status';
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
-  const set = (msg, kind) => {
+  const set = (msg: string, kind: string | null) => {
     status.className = 'dialog-status' + (kind ? ' is-' + kind : '');
     status.textContent = msg || '';
   };
@@ -109,13 +140,20 @@ const EXAMPLE_THEME_JSON = JSON.stringify({
 
 let fontDialogSeq = 0;
 
-function showFontDialog({ onFontAdded, onStatus }) {
+type FontTabId = 'url' | 'fontface' | 'installed';
+type OnFontAdded = (font: FontSpec, opts?: AddOptions) => void;
+type OnThemeAdded = (theme: ThemeAddedInfo, opts?: AddOptions) => void;
+
+function showFontDialog({ onFontAdded, onStatus }: {
+  onFontAdded?: OnFontAdded;
+  onStatus?: (msg: string) => void;
+}): void {
   const { dialog, title, body, footer } = createDialog();
   title.textContent = 'Add Custom Font';
   const { status, setStatus } = makeStatus();
 
   const prefix = `vmuse-font-dialog-${++fontDialogSeq}`;
-  const TABS = [
+  const TABS: ReadonlyArray<{ id: FontTabId; label: string }> = [
     { id: 'url', label: 'From URL' },
     { id: 'fontface', label: 'Paste @font-face' },
     { id: 'installed', label: 'Installed' },
@@ -170,7 +208,7 @@ function showFontDialog({ onFontAdded, onStatus }) {
   instActions.append(checkBtn, addFoundBtn);
   instPanel.append(instField.wrap, instActions);
 
-  let foundFont = null;
+  let foundFont: FontSpec | null = null;
   let checkSeq = 0;
   const runCheck = async () => {
     const seq = ++checkSeq;
@@ -207,7 +245,7 @@ function showFontDialog({ onFontAdded, onStatus }) {
     dialog.close();
   });
 
-  const panels = { url: urlPanel, fontface: ffPanel, installed: instPanel };
+  const panels: Record<FontTabId, HTMLDivElement> = { url: urlPanel, fontface: ffPanel, installed: instPanel };
 
   // ── Footer ────────────────────────────────────────────────
   const cancelBtn = document.createElement('button');
@@ -227,16 +265,19 @@ function showFontDialog({ onFontAdded, onStatus }) {
   segments.className = 'dialog-segments';
   segments.setAttribute('role', 'tablist');
   segments.setAttribute('aria-label', 'Font source');
-  const segBtns = {};
+  const segBtns: Partial<Record<FontTabId, HTMLButtonElement>> = {};
 
-  let active = null;
-  const activate = (id) => {
+  let active: FontTabId | null = null;
+  const activate = (id: FontTabId) => {
     if (id === active) return;
     active = id;
     for (const t of TABS) {
       const selected = t.id === id;
-      segBtns[t.id].setAttribute('aria-selected', selected ? 'true' : 'false');
-      segBtns[t.id].tabIndex = selected ? 0 : -1;
+      const btn = segBtns[t.id];
+      if (btn) {
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.tabIndex = selected ? 0 : -1;
+      }
       panels[t.id].hidden = !selected;
     }
     // The Installed panel manages its own Check → "Add this font" two-step.
@@ -263,7 +304,7 @@ function showFontDialog({ onFontAdded, onStatus }) {
       e.preventDefault();
       const next = TABS[(i + dir + TABS.length) % TABS.length];
       activate(next.id);
-      segBtns[next.id].focus();
+      segBtns[next.id]?.focus();
     });
     segBtns[t.id] = b;
     segments.appendChild(b);
@@ -276,23 +317,24 @@ function showFontDialog({ onFontAdded, onStatus }) {
   // Install the font, then save and select it only once it actually loads. On
   // failure the id goes back to what it was: an earlier working upload with
   // the same id is re-installed and stays in storage untouched.
-  const finishAdd = async (spec, failHint) => {
-    spec.id = slugify(spec.name);
-    const previous = getInstalledFont(spec.id);
-    let font;
+  const finishAdd = async (spec: FontInstallInput, failHint: string) => {
+    const id = slugify(spec.name);
+    spec.id = id;
+    const previous = getInstalledFont(id);
+    let font: FontSpec;
     try {
       font = installFont(spec);
     } catch (e) {
-      setStatus('Failed to register font: ' + e.message, 'error');
+      setStatus('Failed to register font: ' + errorMessage(e), 'error');
       return;
     }
 
     // Undo only our own install: by the time this runs, a later attempt may
     // have installed something else under the same id.
     const revert = () => {
-      if (getInstalledFont(spec.id) !== font) return;
+      if (getInstalledFont(id) !== font) return;
       if (previous) installFont(previous);
-      else uninstallFont(spec.id);
+      else uninstallFont(id);
     };
     // Closed mid-load (header ×, backdrop, or a repeated Esc that Chrome lets
     // through) is a cancel. Revert right away, not when the load settles: the
@@ -306,8 +348,10 @@ function showFontDialog({ onFontAdded, onStatus }) {
     submitBtn.disabled = true;
     cancelBtn.disabled = true;
     setStatus('Loading font…', null);
-    let timer;
-    const timedOut = new Promise((resolve) => { timer = setTimeout(() => resolve(false), FONT_LOAD_TIMEOUT_MS); });
+    let timer: number | undefined;
+    const timedOut = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), FONT_LOAD_TIMEOUT_MS);
+    });
     const ok = await Promise.race([loadWebFont(font), timedOut]);
     clearTimeout(timer);
     busy = false;
@@ -368,7 +412,10 @@ function showFontDialog({ onFontAdded, onStatus }) {
   dialog.addEventListener('close', () => dialog.remove());
 }
 
-function showThemeDialog({ onThemeAdded, onStatus }) {
+function showThemeDialog({ onThemeAdded, onStatus }: {
+  onThemeAdded?: OnThemeAdded;
+  onStatus?: (msg: string) => void;
+}): void {
   const { dialog, title, body, footer } = createDialog();
   title.textContent = 'Add Custom Theme';
   const { status, setStatus } = makeStatus();
@@ -395,8 +442,8 @@ function showThemeDialog({ onThemeAdded, onStatus }) {
 
   // The last dropped/browsed file, so a theme with no `name` can be named after
   // it — but only while the textarea still holds that file's text.
-  let loadedFile = null;
-  const readFile = (file) => {
+  let loadedFile: { stem: string; text: string } | null = null;
+  const readFile = (file: File | undefined) => {
     if (!file) return;
     if (!/\.json$/i.test(file.name)) {
       setStatus('Only .json files are accepted.', 'error');
@@ -408,7 +455,7 @@ function showThemeDialog({ onThemeAdded, onStatus }) {
     }
     const reader = new FileReader();
     reader.onload = () => {
-      jsonInput.value = reader.result;
+      jsonInput.value = typeof reader.result === 'string' ? reader.result : '';
       loadedFile = { stem: file.name.replace(/\.json$/i, ''), text: jsonInput.value.trim() };
       setStatus('', null);
     };
@@ -454,19 +501,20 @@ function showThemeDialog({ onThemeAdded, onStatus }) {
     const json = jsonInput.value.trim();
     if (!json) return setStatus('Please paste or drop a theme JSON file.', 'error');
 
-    let theme;
+    let parsed: unknown;
     try {
-      theme = JSON.parse(json);
+      parsed = JSON.parse(json);
     } catch (e) {
-      return setStatus('Invalid JSON: ' + e.message, 'error');
+      return setStatus('Invalid JSON: ' + errorMessage(e), 'error');
     }
-    const err = validateTheme(theme);
+    const err = validateTheme(parsed);
     if (err) return setStatus('Theme rejected — ' + err, 'error');
+    const theme = parsed as RawTheme;
 
     // Name the id after the theme, else its file, else its content: two unnamed
     // themes must not both become custom-unnamed and silently replace each other.
     const hasName = typeof theme.name === 'string' && theme.name.trim();
-    const label = hasName ? theme.name
+    const label = hasName ? theme.name!
       : loadedFile?.text === json ? loadedFile.stem
       : `theme-${hash(JSON.stringify(theme))}`;
     const id = slugify(label);
@@ -498,7 +546,7 @@ function showThemeDialog({ onThemeAdded, onStatus }) {
     }).catch(e => {
       submitBtn.disabled = false;
       cancelBtn.disabled = false;
-      setStatus('Failed to load theme: ' + e.message, 'error');
+      setStatus('Failed to load theme: ' + errorMessage(e), 'error');
     });
   });
   footer.append(cancelBtn, submitBtn);
@@ -512,25 +560,31 @@ function showThemeDialog({ onThemeAdded, onStatus }) {
   dialog.addEventListener('close', () => dialog.remove());
 }
 
-export function mountUploaders({ addFontBtn, addThemeBtn, onFontAdded, onThemeAdded }) {
-  let statusEl = null;
-  let hideTimer = null;
+export function mountUploaders({ addFontBtn, addThemeBtn, onFontAdded, onThemeAdded }: {
+  addFontBtn: HTMLElement | null;
+  addThemeBtn: HTMLElement | null;
+  onFontAdded?: OnFontAdded;
+  onThemeAdded?: OnThemeAdded;
+}): void {
+  let statusEl: HTMLDivElement | null = null;
+  let hideTimer: number | undefined;
 
-  function ensureStatusEl() {
-    if (statusEl) return;
+  function ensureStatusEl(): HTMLDivElement {
+    if (statusEl) return statusEl;
     statusEl = document.createElement('div');
     statusEl.className = 'upload-status';
     statusEl.setAttribute('role', 'status');
     statusEl.setAttribute('aria-live', 'polite');
     document.body.appendChild(statusEl);
+    return statusEl;
   }
 
-  function onStatus(msg) {
-    ensureStatusEl();
-    statusEl.textContent = msg;
-    statusEl.hidden = false;
+  function onStatus(msg: string): void {
+    const el = ensureStatusEl();
+    el.textContent = msg;
+    el.hidden = false;
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { statusEl.hidden = true; }, 6000);
+    hideTimer = setTimeout(() => { el.hidden = true; }, 6000);
   }
 
   addFontBtn?.addEventListener('click', () => {
@@ -546,10 +600,10 @@ export function mountUploaders({ addFontBtn, addThemeBtn, onFontAdded, onThemeAd
 
 // Live copies of the runtime themes (id → theme JSON with name: id), the
 // in-memory layer over the persisted vmuse:custom-themes entries.
-const runtimeThemes = new Map();
+const runtimeThemes = new Map<string, RawTheme>();
 
-function storeCustomTheme(id, theme) {
-  const themeObj = { ...theme, name: id };
+function storeCustomTheme(id: string, theme: RawTheme): boolean {
+  const themeObj: RawTheme = { ...theme, name: id };
   runtimeThemes.set(id, themeObj);
   try {
     const existing = readStoredCustomThemes();
@@ -568,18 +622,18 @@ function storeCustomTheme(id, theme) {
 // Validated {id, theme} entries from vmuse:custom-themes. Malformed entries and
 // themes that would fail today's color validation (stored before it existed)
 // are dropped with a console.error rather than aborting the whole restore.
-export function readStoredCustomThemes() {
-  let entries = [];
+export function readStoredCustomThemes(): StoredCustomTheme[] {
+  let entries: unknown = [];
   try {
     entries = JSON.parse(localStorage.getItem(CUSTOM_THEMES_KEY) || '[]');
   } catch (e) {
     console.error(e);
   }
   if (!Array.isArray(entries)) return [];
-  const out = [];
+  const out: StoredCustomTheme[] = [];
   for (const entry of entries) {
-    const id = entry?.id;
-    const theme = entry?.theme;
+    const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+    const theme = entry && typeof entry === 'object' ? (entry as { theme?: unknown }).theme : undefined;
     if (typeof id !== 'string' || !id || !theme || typeof theme !== 'object') {
       console.error('vmuse: dropping malformed stored theme', entry);
       continue;
@@ -589,16 +643,16 @@ export function readStoredCustomThemes() {
       console.error(`vmuse: dropping stored theme "${id}" — ${err}`);
       continue;
     }
-    out.push({ id, theme });
+    out.push({ id, theme: theme as RawTheme });
   }
   return out;
 }
 
-export function getRuntimeTheme(id) {
+export function getRuntimeTheme(id: string): RawTheme | undefined {
   return runtimeThemes.get(id);
 }
 
-export function removeCustomTheme(id) {
+export function removeCustomTheme(id: string): void {
   runtimeThemes.delete(id);
   try {
     const existing = readStoredCustomThemes();
@@ -610,7 +664,10 @@ export function removeCustomTheme(id) {
 
 // Re-register everything persisted by earlier sessions. Each entry restores on
 // its own so one bad font or theme can't block the rest.
-export async function restoreCustom({ onFontAdded, onThemeAdded }) {
+export async function restoreCustom({ onFontAdded, onThemeAdded }: {
+  onFontAdded?: OnFontAdded;
+  onThemeAdded?: OnThemeAdded;
+}): Promise<void> {
   for (const spec of readStoredCustomFonts()) {
     try {
       // Everything in vmuse:custom-fonts is user-added and removable, including

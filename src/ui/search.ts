@@ -3,7 +3,7 @@
  * Returns 0 if no match, positive if matched (higher = better).
  * Scoring prefers: consecutive chars, word boundaries, early matches.
  */
-export function fuzzyScore(query, text) {
+export function fuzzyScore(query: string, text: string): number {
   if (!query) return Infinity;
 
   const q = query.toLowerCase();

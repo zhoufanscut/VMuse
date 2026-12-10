@@ -1,0 +1,112 @@
+name: CI & Deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # PRs run contributor code, so they get a read-only token that is not
+  # kept in .git/config.
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      # Run before npm ci / build to verify data-only validation stays zero-dep.
+      - name: Validate data files
+        run: node scripts/rebuild-index.mjs --check
+
+      - name: Install devDependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  build:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Check out the branch tip, not the pushed commit: if a newer push landed
+      # before this run started, rebuilding from the older commit would reject
+      # git-auto-commit-action and leave the index stale.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Validate data files
+        run: node scripts/rebuild-index.mjs --check
+
+      - name: Regenerate index
+        run: node scripts/rebuild-index.mjs
+
+      # The bot's own commit cannot loop: pushes made with GITHUB_TOKEN start no
+      # workflow runs, which is also why Pages build + deploy runs right here.
+      - name: Commit regenerated index
+        uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
+        with:
+          commit_message: 'chore: regenerate data/_index.json'
+          file_pattern: data/_index.json
+
+      - name: Install devDependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build production JS
+        run: npm run build:prod
+
+      - name: Stage GitHub Pages site
+        run: |
+          rm -rf _site
+          mkdir -p _site/src
+          cp index.html favicon.ico .nojekyll _site/
+          cp src/style.css _site/src/
+          cp -R dist data _site/
+
+      # include-hidden-files is required so .nojekyll is not stripped from the
+      # Pages tarball (.git and .github remain excluded by the action).
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

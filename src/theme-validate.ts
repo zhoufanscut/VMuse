@@ -6,14 +6,17 @@
 // absent). Pure module with no DOM/Node dependencies: shared by the in-browser
 // uploader and `scripts/rebuild-index.mjs`, so committed repo themes are held
 // to the same rule as runtime uploads.
+// Keep zero runtime imports (only top-level `import type` if any) and erasable
+// syntax only so Node 22.18+/24+ native type-stripping can import this directly.
 
 export const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // Returns null when the theme is acceptable, otherwise a human-readable reason.
-export function validateTheme(theme) {
-  if (!theme || typeof theme !== 'object' || Array.isArray(theme)) {
+export function validateTheme(theme: unknown): string | null {
+  if (!isPlainObject(theme)) {
     return 'theme must be a JSON object';
   }
   if (!theme.colors && !theme.tokenColors && !theme.settings) {
@@ -27,7 +30,7 @@ export function validateTheme(theme) {
   }
 
   // Empty string is allowed: VS Code themes use it to clear an inherited color.
-  const bad = (val, where) => {
+  const bad = (val: unknown, where: string): string | null => {
     if (val == null) return null;
     if (typeof val !== 'string') return `${where}: must be a string`;
     if (val !== '' && !COLOR_RE.test(val)) return `${where}: invalid color "${val}"`;
@@ -39,7 +42,7 @@ export function validateTheme(theme) {
   // maps the tokens it knows (italic/bold/underline/strikethrough) into inline
   // styles and ignores the rest, so any purely alphabetic word is safe; reject
   // anything else (separators, urls) that could smuggle CSS.
-  const badFontStyle = (val, where) => {
+  const badFontStyle = (val: unknown, where: string): string | null => {
     if (val == null) return null;
     if (typeof val !== 'string') return `${where}: must be a string`;
     const trimmed = val.trim();
@@ -52,7 +55,7 @@ export function validateTheme(theme) {
 
   // Shiki copies these top-level values straight into the <pre> style attribute,
   // the same injection surface as colors.* — so they must be validated too.
-  for (const key of ['bg', 'fg', 'background', 'foreground']) {
+  for (const key of ['bg', 'fg', 'background', 'foreground'] as const) {
     const err = bad(theme[key], key);
     if (err) return err;
   }
@@ -73,7 +76,7 @@ export function validateTheme(theme) {
     }
   }
 
-  const checkRules = (rules, label) => {
+  const checkRules = (rules: unknown, label: string): string | null => {
     if (rules == null) return null;
     if (!Array.isArray(rules)) return `${label}: must be an array`;
     for (let i = 0; i < rules.length; i++) {

@@ -32,6 +32,7 @@ pnpm-debug.log*
 .omo/
 .playwright-mcp
 .claude/agent-memory-local/
+PLAN.md
 
 # Caches and temporary files
 .cache/
@@ -42,6 +43,7 @@ temp/
 # Dependencies and common build outputs
 node_modules/
 dist/
+_site/
 build/
 out/
 coverage/

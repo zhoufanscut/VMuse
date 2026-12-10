@@ -5,23 +5,36 @@ import {
   createRemoveButton, makeSearchBox, syncTabStops, scrollIntoContainerView,
   bindPillKeys, firstVisiblePill,
 } from './pill.js';
+import type { FontManifest, FontSpec } from '../types.js';
+
+type SidebarFont = FontSpec | FontManifest;
+
+interface FontPillRecord {
+  li: HTMLLIElement;
+  statusBadge: HTMLSpanElement;
+  font: SidebarFont;
+}
 
 // A font renders from the OS only when it has no web source: cssUrl AND pasted
 // @font-face both need load verification (and a "web" badge).
-const isInstalledFont = (font) =>
-  !!font && (font.installed || (!font.cssUrl && !font.fontFaceCss));
+const isInstalledFont = (font: SidebarFont | null | undefined): boolean =>
+  !!font && (('installed' in font && !!font.installed) || (!font.cssUrl && !('fontFaceCss' in font && font.fontFaceCss)));
 
 // State is captured per-mount in this closure (no module singleton) so a second
 // sidebar could be mounted without clobbering the first.
-export function mountFontsSidebar({ container, manifests, installedFonts }) {
-  const byName = (a, b) => a.name.localeCompare(b.name);
-  const allFonts = [...installedFonts.sort(byName), ...manifests.sort(byName)];
+export function mountFontsSidebar({ container, manifests, installedFonts }: {
+  container: HTMLElement;
+  manifests: readonly FontManifest[];
+  installedFonts: readonly FontSpec[];
+}): { addCustomFontPill: (font: FontSpec) => void } {
+  const byName = (a: SidebarFont, b: SidebarFont) => a.name.localeCompare(b.name);
+  const allFonts: SidebarFont[] = [...[...installedFonts].sort(byName), ...[...manifests].sort(byName)];
 
   const ul = document.createElement('ul');
   ul.setAttribute('role', 'listbox');
   ul.setAttribute('aria-label', 'Fonts');
 
-  const entryMap = new Map(); // id → { li, statusBadge, font }
+  const entryMap = new Map<string, FontPillRecord>(); // id → { li, statusBadge, font }
   const pillEls = () => [...entryMap.values()].map(e => e.li);
   const selectedEl = () => entryMap.get(getState().font)?.li || null;
 
@@ -30,7 +43,8 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
-      const rec = entryMap.get(entry.target.dataset.fontId);
+      const fontId = entry.target instanceof HTMLElement ? entry.target.dataset.fontId : undefined;
+      const rec = fontId ? entryMap.get(fontId) : undefined;
       if (rec && !isInstalledFont(rec.font) && rec.statusBadge.dataset.state === 'idle') {
         verify(rec);
       }
@@ -38,7 +52,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
     }
   }, { root: container, rootMargin: '50px' });
 
-  function verify(rec) {
+  function verify(rec: FontPillRecord): void {
     const { statusBadge, font } = rec;
     statusBadge.dataset.state = 'loading';
     statusBadge.hidden = false;
@@ -54,7 +68,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
 
   let searchQuery = '';
 
-  function applyFilter() {
+  function applyFilter(): void {
     for (const { li, font } of entryMap.values()) {
       li.hidden = !!searchQuery &&
         fuzzyScore(searchQuery, font.name) <= 0 &&
@@ -64,7 +78,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
   }
 
   // DOM/list cleanup only — used by both true removal and re-upload rebuilds.
-  function removePill(id) {
+  function removePill(id: string): void {
     const entry = entryMap.get(id);
     if (entry) {
       observer.unobserve(entry.li);
@@ -75,7 +89,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
     if (idx >= 0) allFonts.splice(idx, 1);
   }
 
-  function removeFont(id) {
+  function removeFont(id: string): void {
     removePill(id);
     // custom- uploads live in vmuse:custom-fonts, user-added installed fonts in
     // vmuse:found-fonts. Both removers are no-ops for an absent id, so calling
@@ -91,7 +105,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
     }
   }
 
-  function createFontPill(font) {
+  function createFontPill(font: SidebarFont): void {
     if (entryMap.has(font.id)) return;
     if (!allFonts.some(f => f.id === font.id)) allFonts.push(font);
 
@@ -125,8 +139,8 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
     // Anything the user added is removable: custom- uploads (vmuse:custom-fonts)
     // and fonts added via the Installed tab (vmuse:found-fonts, flagged userAdded).
     // Repo fonts and auto-detected system fonts are not.
-    let removeBtn = null;
-    if (font.id.startsWith('custom-') || font.userAdded) {
+    let removeBtn: HTMLButtonElement | null = null;
+    if (font.id.startsWith('custom-') || ('userAdded' in font && font.userAdded)) {
       removeBtn = createRemoveButton(
         `Remove "${font.name}" from your fonts?`,
         `Remove ${font.name}`,
@@ -144,7 +158,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
 
     li.append(topRow, preview);
     ul.appendChild(li);
-    const rec = { li, statusBadge, font };
+    const rec: FontPillRecord = { li, statusBadge, font };
     entryMap.set(font.id, rec);
     observer.observe(li);
 
@@ -190,7 +204,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
   addWrap.appendChild(addBtn);
   container.appendChild(addWrap);
 
-  let lastSelected = null;
+  let lastSelected: HTMLLIElement | null = null;
   subscribe((state) => {
     for (const [id, { li }] of entryMap) {
       li.setAttribute('aria-selected', id === state.font ? 'true' : 'false');
@@ -203,7 +217,7 @@ export function mountFontsSidebar({ container, manifests, installedFonts }) {
     lastSelected = sel;
   });
 
-  function addCustomFontPill(font) {
+  function addCustomFontPill(font: FontSpec): void {
     // Re-upload with the same id: rebuild the pill so its closures (select
     // handler, badge verification) capture the fresh spec, not the old source.
     if (entryMap.has(font.id)) removePill(font.id);

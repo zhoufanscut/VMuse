@@ -5,14 +5,15 @@
 import { createDialog } from './dialog.js';
 import { isFontAvailable } from '../fonts.js';
 import { COMMENT_STYLE_SCOPES, isDarkTheme } from '../themes.js';
+import type { AppState, FontSpec, RawTheme, ThemeTokenColor } from '../types.js';
 
 // Shiki's getTheme() decorates themes with runtime-only keys; drop them so the
 // downloaded JSON is a clean VS Code theme. `displayName` is Shiki's too — the
 // extension's label comes from package.json, not the theme file.
 const DROP_KEYS = new Set(['bg', 'fg', 'colorReplacements', 'displayName']);
 
-function buildSettingsSnippet(font, state, themeId) {
-  const settings = {
+function buildSettingsSnippet(font: FontSpec, state: AppState, themeId: string): string {
+  const settings: Record<string, unknown> = {
     'editor.fontFamily': font.stack,
     'editor.fontSize': state.size,
     'editor.fontLigatures': !!state.ligatures,
@@ -35,7 +36,7 @@ function buildSettingsSnippet(font, state, themeId) {
   return JSON.stringify(settings, null, 2);
 }
 
-function buildPackageJson(themeId, dark) {
+function buildPackageJson(themeId: string, dark: boolean): string {
   const pkg = {
     name: `vmuse-${themeId}`,
     displayName: `${themeId} (VMuse)`,
@@ -58,13 +59,16 @@ function buildPackageJson(themeId, dark) {
 // knows nothing of that map, so put the original values back before the key
 // is dropped.
 // Lookup mirrors Shiki's (lowercased key). Returns clones; never mutates.
-function restoreColor(val, map) {
+function restoreColor(val: string | undefined, map: Record<string, string>): string | undefined;
+function restoreColor(val: string | null, map: Record<string, string>): string | null;
+function restoreColor(val: unknown, map: Record<string, string>): unknown;
+function restoreColor(val: unknown, map: Record<string, string>): unknown {
   if (typeof val !== 'string') return val;
   const orig = map[val.toLowerCase()];
   return typeof orig === 'string' ? orig : val;
 }
 
-function restoreRules(rules, map) {
+function restoreRules(rules: ThemeTokenColor[], map: Record<string, string>): ThemeTokenColor[] {
   return rules.map(rule => {
     const s = rule?.settings;
     if (!s || typeof s !== 'object') return rule;
@@ -78,8 +82,8 @@ function restoreRules(rules, map) {
   });
 }
 
-function cleanTheme(themeId, raw, dark) {
-  const out = {};
+function cleanTheme(themeId: string, raw: RawTheme, dark: boolean): RawTheme {
+  const out: RawTheme = {};
   for (const [k, v] of Object.entries(raw || {})) {
     if (DROP_KEYS.has(k)) continue;
     out[k] = v;
@@ -109,7 +113,7 @@ function cleanTheme(themeId, raw, dark) {
   return out;
 }
 
-async function copyText(text, container) {
+async function copyText(text: string, container: HTMLElement | null): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -129,14 +133,14 @@ async function copyText(text, container) {
     ta.select();
     const ok = document.execCommand('copy');
     ta.remove();
-    prevFocus?.focus?.(); // back to the Copy button, not the dialog's start
+    if (prevFocus instanceof HTMLElement) prevFocus.focus(); // back to the Copy button, not the dialog's start
     return ok;
   } catch {
     return false;
   }
 }
 
-function downloadJson(filename, obj) {
+function downloadJson(filename: string, obj: unknown): void {
   const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -148,13 +152,13 @@ function downloadJson(filename, obj) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function setStatus(el, msg, kind) {
+function setStatus(el: HTMLElement, msg: string, kind: string | null): void {
   el.className = 'dialog-status' + (kind ? ' is-' + kind : '');
   el.textContent = msg || '';
 }
 
 // Read-only code block with a Copy button pinned to the top-right.
-function makeCodeBlock(text, label) {
+function makeCodeBlock(text: string, label: string): HTMLDivElement {
   const wrap = document.createElement('div');
   wrap.className = 'export-code';
 
@@ -182,14 +186,14 @@ function makeCodeBlock(text, label) {
   return wrap;
 }
 
-function fontDownloadUrl(font) {
+function fontDownloadUrl(font: FontSpec): string {
   // Repo manifests carry a homepage/source URL in `credits`; otherwise fall back
   // to a Google Fonts search, which covers most coding fonts.
   if (font.credits && /^https:\/\//i.test(font.credits)) return font.credits;
   return `https://fonts.google.com/?query=${encodeURIComponent(font.name)}`;
 }
 
-function buildFontNote(font) {
+function buildFontNote(font: FontSpec): HTMLParagraphElement {
   const note = document.createElement('p');
   note.className = 'export-note';
 
@@ -217,7 +221,7 @@ function buildFontNote(font) {
   return note;
 }
 
-function buildFontSection(font, state, themeId) {
+function buildFontSection(font: FontSpec, state: AppState, themeId: string): HTMLElement {
   const section = document.createElement('section');
   section.className = 'export-section';
 
@@ -236,7 +240,7 @@ function buildFontSection(font, state, themeId) {
   return section;
 }
 
-function buildSteps(themeId) {
+function buildSteps(themeId: string): HTMLOListElement {
   const ol = document.createElement('ol');
   ol.className = 'export-steps';
   // VS Code (1.74+) no longer picks up a folder copied by hand into
@@ -256,7 +260,13 @@ function buildSteps(themeId) {
   return ol;
 }
 
-function fillThemeSection(container, themeId, themeObj, dark, status) {
+function fillThemeSection(
+  container: HTMLElement,
+  themeId: string,
+  themeObj: RawTheme | null,
+  dark: boolean,
+  status: HTMLElement,
+): void {
   const dlBtn = document.createElement('button');
   dlBtn.type = 'button';
   dlBtn.className = 'btn-secondary export-download-btn';
@@ -288,7 +298,11 @@ function fillThemeSection(container, themeId, themeObj, dark, status) {
 
 // font: current font manifest ({ name, stack, credits? }). state: getState()
 // snapshot. resolveThemeJson(id): async -> theme object (best available source).
-export function showExportDialog({ font, state, resolveThemeJson }) {
+export function showExportDialog({ font, state, resolveThemeJson }: {
+  font: FontSpec | undefined;
+  state: AppState;
+  resolveThemeJson: (id: string) => Promise<RawTheme | null>;
+}): void {
   if (!font || !state) return;
   if (document.querySelector('.upload-dialog')) return; // one dialog at a time
 
@@ -335,7 +349,7 @@ export function showExportDialog({ font, state, resolveThemeJson }) {
   dialog.addEventListener('close', () => dialog.remove());
 
   (async () => {
-    let themeObj = null;
+    let themeObj: RawTheme | null = null;
     let dark = true;
     try {
       [themeObj, dark] = await Promise.all([resolveThemeJson(themeId), isDarkTheme(themeId)]);
