@@ -28,9 +28,12 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      # Run before npm ci / build to verify data-only validation stays zero-dep.
+      # Run before npm ci / build to verify data validation and tests stay zero-dep.
       - name: Validate data files
         run: node scripts/rebuild-index.mjs --check
+
+      - name: Run unit tests
+        run: npm test
 
       - name: Install devDependencies
         run: npm ci --ignore-scripts
@@ -44,15 +47,10 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      # Check out the branch tip, not the pushed commit: if a newer push landed
-      # before this run started, rebuilding from the older commit would reject
-      # git-auto-commit-action and leave the index stale.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.ref_name }}
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
@@ -61,16 +59,8 @@ jobs:
       - name: Validate data files
         run: node scripts/rebuild-index.mjs --check
 
-      - name: Regenerate index
-        run: node scripts/rebuild-index.mjs
-
-      # The bot's own commit cannot loop: pushes made with GITHUB_TOKEN start no
-      # workflow runs, which is also why Pages build + deploy runs right here.
-      - name: Commit regenerated index
-        uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d # v7.2.0
-        with:
-          commit_message: 'chore: regenerate data/_index.json'
-          file_pattern: data/_index.json
+      - name: Run unit tests
+        run: npm test
 
       - name: Install devDependencies
         run: npm ci --ignore-scripts
@@ -78,15 +68,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build production JS
+      - name: Build production site
         run: npm run build:prod
 
       - name: Stage GitHub Pages site
         run: |
           rm -rf _site
-          mkdir -p _site/src
-          cp index.html favicon.ico .nojekyll _site/
-          cp src/style.css _site/src/
+          mkdir -p _site
+          cp index.html style.css favicon.ico .nojekyll _site/
           cp -R dist data _site/
 
       # include-hidden-files is required so .nojekyll is not stripped from the

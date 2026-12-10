@@ -1,11 +1,15 @@
 import { getState, setState, subscribe, removeFromCatalog, DEFAULTS } from '../state.js';
-import { getKnownTheme, ensureCustomTheme, isThemeLoaded, isDarkTheme } from '../themes.js';
-import { fuzzyScore } from './search.js';
+import { getKnownTheme, ensureTheme, isDarkTheme, removeCustomTheme } from '../themes.js';
 import {
   createRemoveButton, makeSearchBox, syncTabStops, scrollIntoContainerView,
-  bindPillKeys, firstVisiblePill,
+  bindPillKeys, firstVisiblePill, fuzzyMatch,
 } from './pill.js';
-import { removeCustomTheme } from './uploaders.js';
+
+interface ThemePillRecord {
+  li: HTMLLIElement;
+  badge: HTMLSpanElement;
+  swatchStrip: HTMLDivElement;
+}
 
 async function extractSwatches(themeName: string): Promise<string[]> {
   try {
@@ -33,30 +37,70 @@ async function extractSwatches(themeName: string): Promise<string[]> {
 export function mountThemesSidebar({ container, themes }: {
   container: HTMLElement;
   themes: readonly string[];
-}): { addCustomThemePill: (id: string) => void } {
+}): { addCustomThemePill: (id: string) => void; addButton: HTMLButtonElement } {
   const ul = document.createElement('ul');
   ul.setAttribute('role', 'listbox');
   ul.setAttribute('aria-label', 'Themes');
 
-  const pills = new Map<string, HTMLLIElement>(); // id → li
-  const pillEls = () => [...pills.values()];
-  const selectedEl = () => pills.get(getState().theme) || null;
+  const pills = new Map<string, ThemePillRecord>(); // id → { li, badge, swatchStrip }
+  const pillEls = () => [...pills.values()].map(p => p.li);
+  const selectedEl = () => pills.get(getState().theme)?.li || null;
   let searchQuery = '';
 
+  // Load each theme's DARK/LIGHT badge and swatches the first time its pill
+  // scrolls into view, so off-screen themes aren't fetched during boot.
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const id = entry.target instanceof HTMLElement ? entry.target.dataset.id : undefined;
+      const rec = id ? pills.get(id) : undefined;
+      observer.unobserve(entry.target);
+      if (id && rec && rec.li === entry.target) {
+        loadPillMeta(id, rec);
+      }
+    }
+  }, { root: container, rootMargin: '50px' });
+
+  async function loadPillMeta(id: string, rec: ThemePillRecord): Promise<void> {
+    const { li, badge, swatchStrip } = rec;
+    try {
+      await ensureTheme(id);
+      if (pills.get(id)?.li !== li) return;
+      const dark = await isDarkTheme(id);
+      if (pills.get(id)?.li !== li) return;
+      badge.textContent = dark ? 'DARK' : 'LIGHT';
+
+      const swatches = await extractSwatches(id);
+      if (pills.get(id)?.li !== li) return;
+      const spans = swatchStrip.querySelectorAll('span');
+      swatches.forEach((color, i) => {
+        if (spans[i]) spans[i].style.backgroundColor = color;
+      });
+    } catch {
+      if (pills.get(id)?.li !== li) return;
+      badge.className = 'badge-error';
+      badge.textContent = 'ERR';
+    }
+  }
+
   function applyFilter(): void {
-    for (const [id, pill] of pills) {
-      pill.hidden = !!searchQuery && fuzzyScore(searchQuery, id) <= 0;
+    for (const [id, { li }] of pills) {
+      li.hidden = !!searchQuery && !fuzzyMatch(searchQuery, id);
     }
     syncTabStops(pillEls(), selectedEl());
   }
 
   function removeTheme(id: string): void {
-    const pill = pills.get(id);
-    if (pill) { pill.remove(); pills.delete(id); }
+    const rec = pills.get(id);
+    if (rec) {
+      observer.unobserve(rec.li);
+      rec.li.remove();
+      pills.delete(id);
+    }
     removeCustomTheme(id);
     removeFromCatalog('themes', id);
     if (getState().theme === id) {
-      const fallback = pills.has(DEFAULTS.theme) ? DEFAULTS.theme : [...pills.keys()][0];
+      const fallback = pills.has(DEFAULTS.theme) ? DEFAULTS.theme : pills.keys().next().value;
       if (fallback) setState({ theme: fallback });
     } else {
       syncTabStops(pillEls(), selectedEl());
@@ -111,7 +155,8 @@ export function mountThemesSidebar({ container, themes }: {
     li.appendChild(pillMeta);
 
     ul.appendChild(li);
-    pills.set(id, li);
+    pills.set(id, { li, badge, swatchStrip });
+    observer.observe(li);
 
     const select = () => setState({ theme: id });
     li.addEventListener('click', select);
@@ -119,41 +164,25 @@ export function mountThemesSidebar({ container, themes }: {
       onSelect: select,
       onRemove: removeBtn ? () => removeBtn.click() : null,
     });
-
-    // Load theme data asynchronously
-    (async () => {
-      try {
-        if (!isThemeLoaded(id)) {
-          await ensureCustomTheme(id);
-        }
-        const dark = await isDarkTheme(id);
-        badge.textContent = dark ? 'DARK' : 'LIGHT';
-
-        const swatches = await extractSwatches(id);
-        const spans = swatchStrip.querySelectorAll('span');
-        swatches.forEach((color, i) => {
-          if (spans[i]) spans[i].style.backgroundColor = color;
-        });
-      } catch {
-        badge.className = 'badge-error';
-        badge.textContent = 'ERR';
-      }
-    })();
   }
 
   function addCustomThemePill(id: string): void {
     // Re-upload with the same id: rebuild the pill so the DARK/LIGHT badge and
     // swatches reflect the new theme JSON instead of the stale one.
     const existing = pills.get(id);
-    if (existing) { existing.remove(); pills.delete(id); }
+    if (existing) {
+      observer.unobserve(existing.li);
+      existing.li.remove();
+      pills.delete(id);
+    }
     createThemePill(id, true);
 
     // Insert at correct alphabetical position among all pills
-    const pill = pills.get(id);
+    const pill = pills.get(id)?.li;
     const sortedIds = [...pills.keys()].sort((a, b) => a.localeCompare(b));
     const idx = sortedIds.indexOf(id);
     if (pill && idx < sortedIds.length - 1) {
-      const afterPill = pills.get(sortedIds[idx + 1]) ?? null;
+      const afterPill = pills.get(sortedIds[idx + 1])?.li ?? null;
       ul.insertBefore(pill, afterPill);
     }
 
@@ -176,7 +205,6 @@ export function mountThemesSidebar({ container, themes }: {
   const addButton = document.createElement('button');
   addButton.type = 'button';
   addButton.className = 'sidebar-add-btn';
-  addButton.id = 'add-theme-btn';
   const addThemeIcon = document.createElement('span');
   addThemeIcon.className = 'add-btn-icon';
   addThemeIcon.textContent = '+';
@@ -190,14 +218,14 @@ export function mountThemesSidebar({ container, themes }: {
 
   let lastSelected: HTMLLIElement | null = null;
   subscribe((state) => {
-    for (const [id, pill] of pills.entries()) {
-      pill.setAttribute('aria-selected', state.theme === id ? 'true' : 'false');
+    for (const [id, { li }] of pills.entries()) {
+      li.setAttribute('aria-selected', state.theme === id ? 'true' : 'false');
     }
-    const sel = pills.get(state.theme) || null;
+    const sel = pills.get(state.theme)?.li || null;
     syncTabStops(pillEls(), sel);
     if (sel && sel !== lastSelected) scrollIntoContainerView(container, sel);
     lastSelected = sel;
   });
 
-  return { addCustomThemePill };
+  return { addCustomThemePill, addButton };
 }

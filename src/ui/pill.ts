@@ -23,18 +23,30 @@ export function createRemoveButton(
   return btn;
 }
 
+// Subsequence match for sidebar search filtering (case-insensitive).
+export function fuzzyMatch(query: string, text: string): boolean {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  const t = text.toLowerCase();
+  let qi = 0;
+  for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+    if (t[ti] === q[qi]) qi++;
+  }
+  return qi === q.length;
+}
+
 // Pills are hidden by search filtering via the `hidden` attribute.
 const isVisible = (el: Element): el is HTMLElement =>
   el instanceof HTMLElement && !el.hidden;
 
-export function nextVisiblePill(el: Element): HTMLElement | null {
+function nextVisiblePill(el: Element): HTMLElement | null {
   for (let n = el.nextElementSibling; n; n = n.nextElementSibling) {
     if (n.classList.contains('pill') && isVisible(n)) return n;
   }
   return null;
 }
 
-export function prevVisiblePill(el: Element): HTMLElement | null {
+function prevVisiblePill(el: Element): HTMLElement | null {
   for (let p = el.previousElementSibling; p; p = p.previousElementSibling) {
     if (p.classList.contains('pill') && isVisible(p)) return p;
   }
@@ -49,7 +61,7 @@ export function firstVisiblePill(list: Element | null): HTMLElement | null {
   return null;
 }
 
-export function lastVisiblePill(list: Element | null): HTMLElement | null {
+function lastVisiblePill(list: Element | null): HTMLElement | null {
   if (!list) return null;
   for (let i = list.children.length - 1; i >= 0; i--) {
     const el = list.children[i];

@@ -1,32 +1,30 @@
 // vmuse/main — boot orchestrator
 
 import { getState, setState, subscribe, setCatalog, extendCatalog } from './state.js';
-import { getHighlighter, getKnownTheme } from './themes.js';
-import { fetchJson } from './util.js';
 import {
-  loadFontManifests, detectInstalledFonts, restoreFoundFonts, persistFoundFont,
-  readStoredCustomFonts,
+  initHighlighter, ensureTheme, getKnownTheme, loadRuntimeTheme,
+  readStoredCustomThemes, getRuntimeTheme,
+} from './themes.js';
+import { errorMessage, fetchJson } from './util.js';
+import {
+  detectInstalledFonts, restoreFoundFonts, persistFoundFont,
+  readStoredCustomFonts, installFont,
 } from './fonts.js';
-import { loadLanguageManifests } from './languages.js';
 import { renderPreview, applyPreviewStyle } from './preview.js';
 import { mountFontsSidebar } from './ui/sidebar-fonts.js';
 import { mountThemesSidebar } from './ui/sidebar-themes.js';
 import { mountControls } from './ui/controls.js';
-import { mountUploaders, restoreCustom, getRuntimeTheme, readStoredCustomThemes } from './ui/uploaders.js';
+import { mountUploaders } from './ui/uploaders.js';
 import { showExportDialog } from './ui/export.js';
 import type {
   AddOptions,
   AppState,
   FontManifest,
   FontSpec,
+  LanguageManifest,
   RawTheme,
   RepoIndex,
-  ThemeAddedInfo,
 } from './types.js';
-
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 function failBoot(message: string): void {
   const overlay = document.getElementById('boot-overlay');
@@ -42,48 +40,74 @@ function requireEl(selector: string): HTMLElement {
   return el;
 }
 
-function isRepoIndex(index: unknown): index is RepoIndex {
-  if (!index || typeof index !== 'object') return false;
-  const rec = index as Record<string, unknown>;
-  return (['fonts', 'themes', 'languages'] as const).every(
-    k => Array.isArray(rec[k]) && rec[k].every(id => typeof id === 'string'),
-  );
+function isFontManifest(m: unknown): m is FontManifest {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+  const rec = m as Record<string, unknown>;
+  return typeof rec.id === 'string' && !!rec.id
+    && typeof rec.name === 'string' && !!rec.name
+    && typeof rec.stack === 'string' && !!rec.stack
+    && (rec.cssUrl == null || typeof rec.cssUrl === 'string')
+    && (rec.credits == null || typeof rec.credits === 'string');
+}
+
+function isLanguageManifest(m: unknown): m is LanguageManifest {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+  const rec = m as Record<string, unknown>;
+  return typeof rec.id === 'string' && !!rec.id
+    && typeof rec.label === 'string' && !!rec.label
+    && typeof rec.shikiLang === 'string' && !!rec.shikiLang
+    && typeof rec.sample === 'string' && !!rec.sample;
+}
+
+// Parse embedded manifests from data/_index.json. A single malformed font or
+// language entry is dropped with a console.error rather than aborting boot.
+function parseRepoIndex(raw: unknown): RepoIndex | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.fonts) || !Array.isArray(rec.themes) || !Array.isArray(rec.languages)) {
+    return null;
+  }
+  if (!rec.themes.every(id => typeof id === 'string')) return null;
+
+  const fonts: FontManifest[] = [];
+  for (const entry of rec.fonts) {
+    if (isFontManifest(entry)) fonts.push(entry);
+    else console.error('vmuse: ignoring malformed font manifest in data/_index.json', entry);
+  }
+  const languages: LanguageManifest[] = [];
+  for (const entry of rec.languages) {
+    if (isLanguageManifest(entry)) languages.push(entry);
+    else console.error('vmuse: ignoring malformed language manifest in data/_index.json', entry);
+  }
+  return { fonts, themes: rec.themes as string[], languages };
 }
 
 try {
-  // Fetch the built-in theme list once and hand it to the highlighter; later
-  // no-arg getHighlighter() calls reuse the cached promise.
-  const builtinThemeIds = await fetchJson<string[]>('./data/themes/_builtin.json');
-  if (!Array.isArray(builtinThemeIds) || !builtinThemeIds.every(s => typeof s === 'string')) {
+  // Fetch the built-in theme list once and initialize Shiki alongside the
+  // catalog fetch and OS font probe. The no-op catch keeps an index-fetch
+  // failure from surfacing this promise as "unhandled"; it is awaited below.
+  const rawBuiltinThemeIds = await fetchJson<string[]>('./data/themes/_builtin.json');
+  if (!Array.isArray(rawBuiltinThemeIds) || !rawBuiltinThemeIds.every(s => typeof s === 'string')) {
     throw new Error('data/themes/_builtin.json must be an array of theme names');
   }
-  const builtinThemes = new Set(builtinThemeIds);
 
-  // Start Shiki (module + theme bundles from esm.sh) alongside the catalog
-  // fetches: nothing below needs the highlighter until the sidebars mount. The
-  // no-op catch only keeps an index-fetch failure from also surfacing this
-  // promise as "unhandled"; it is awaited (and its error reported) below.
-  const highlighterReady = getHighlighter(builtinThemeIds);
+  const highlighterReady = initHighlighter(rawBuiltinThemeIds);
   highlighterReady.catch(() => {});
   // The installed-font probe is async (local() font loads) and independent of
   // everything else; it never rejects.
   const installedFontsReady = detectInstalledFonts();
 
   const rawIndex = await fetchJson('./data/_index.json', { cache: 'no-store' });
-  if (!isRepoIndex(rawIndex)) {
+  const index = parseRepoIndex(rawIndex);
+  if (!index) {
     throw new Error('data/_index.json is malformed — run `node scripts/rebuild-index.mjs`');
   }
-  const index = rawIndex;
-
-  const [fontManifests, langManifests] = await Promise.all([
-    loadFontManifests(index.fonts),
-    loadLanguageManifests(index.languages),
-  ]);
+  const { fonts: fontManifests, themes: repoThemes, languages: langManifests } = index;
   if (langManifests.length === 0) {
     throw new Error('no language manifests could be loaded (see console)');
   }
 
-  await highlighterReady;
+  const builtinThemeIds = await highlighterReady;
 
   const installedFonts = await installedFontsReady;
   const manifestIds = new Set(fontManifests.map(f => f.id));
@@ -97,12 +121,20 @@ try {
     if (installedFonts.some(inst => inst.id === f.id) || manifestIds.has(f.id)) continue;
     installedFonts.push({ ...f, userAdded: true });
   }
-  const allFonts: Array<FontSpec | FontManifest> = [...installedFonts, ...fontManifests];
+
+  // Single lookup map for all active fonts. Populate repo web manifests first
+  // and OS-installed fonts second so locally installed fonts win over
+  // overlapping repo ids (matching sidebar-fonts' pill deduplication).
+  const fontsById = new Map<string, FontSpec>();
+  for (const m of fontManifests) {
+    fontsById.set(m.id, { ...m, cssUrl: m.cssUrl ?? null });
+  }
+  for (const f of installedFonts) {
+    fontsById.set(f.id, f);
+  }
 
   function rememberFont(font: FontSpec): FontSpec {
-    const idx = allFonts.findIndex(f => f.id === font.id);
-    if (idx >= 0) allFonts[idx] = font; // re-upload: refresh the stored spec
-    else allFonts.push(font);
+    fontsById.set(font.id, font);
     return font;
   }
 
@@ -119,8 +151,8 @@ try {
     if (font.userAdded && !font.id.startsWith('custom-')) {
       // The Installed tab can name a font VMuse already lists (a repo font or an
       // auto-detected one). Don't shadow that pill or persist a duplicate.
-      const shipped = allFonts.find(f => f.id === font.id && !('userAdded' in f && f.userAdded));
-      if (shipped) {
+      const shipped = fontsById.get(font.id);
+      if (shipped && !shipped.userAdded) {
         if (fresh) setState({ font: shipped.id });
         return;
       }
@@ -130,7 +162,7 @@ try {
     fontsSidebar.addCustomFontPill(rememberFont(font));
     if (fresh || getState().font === font.id) setState({ font: font.id });
   }
-  function onThemeAdded({ id }: ThemeAddedInfo, { fresh = false }: AddOptions = {}): void {
+  function onThemeAdded(id: string, { fresh = false }: AddOptions = {}): void {
     extendCatalog('themes', id);
     themesSidebar.addCustomThemePill(id);
     if (fresh || getState().theme === id) setState({ theme: id });
@@ -138,19 +170,18 @@ try {
 
   // Read runtime-uploaded ids from localStorage BEFORE setCatalog validates state.
   // Otherwise, state.theme / state.font pointing to a runtime asset gets clobbered
-  // to DEFAULTS before restoreCustom has a chance to register them. The readers
-  // validate entries, so an id only lands in the catalog if restoreCustom will
+  // to DEFAULTS before restore has a chance to register them. The readers
+  // validate entries, so an id only lands in the catalog if restore will
   // actually register it.
-  const runtimeFontIds = readStoredCustomFonts().map(f => f.id);
-  const runtimeThemeIds = readStoredCustomThemes().map(t => t.id);
+  const storedCustomFonts = readStoredCustomFonts();
+  const storedCustomThemes = readStoredCustomThemes();
 
   setCatalog({
     fonts: [
-      ...fontManifests.map(f => f.id),
-      ...installedFonts.map(f => f.id),
-      ...runtimeFontIds,
+      ...fontsById.keys(),
+      ...storedCustomFonts.map(f => f.id),
     ],
-    themes: [...builtinThemeIds, ...index.themes, ...runtimeThemeIds],
+    themes: [...builtinThemeIds, ...repoThemes, ...storedCustomThemes.map(t => t.id)],
     languages: langManifests.map(l => l.id),
   });
 
@@ -160,11 +191,16 @@ try {
   const langTabs = requireEl('.lang-tabs');
   const previewPane = requireEl('.preview-pane');
 
-  const fontsSidebar = mountFontsSidebar({ container: sidebarFonts, manifests: fontManifests, installedFonts });
+  const fontsSidebar = mountFontsSidebar({
+    container: sidebarFonts,
+    manifests: fontManifests,
+    installedFonts,
+    onFontRemoved: (id) => { fontsById.delete(id); },
+  });
 
   const themesSidebar = mountThemesSidebar({
     container: sidebarThemes,
-    themes: [...builtinThemeIds, ...index.themes],
+    themes: [...builtinThemeIds, ...repoThemes],
   });
 
   mountControls({
@@ -180,13 +216,27 @@ try {
   });
 
   mountUploaders({
-    addFontBtn: document.getElementById('add-font-btn'),
-    addThemeBtn: document.getElementById('add-theme-btn'),
+    addFontBtn: fontsSidebar.addButton,
+    addThemeBtn: themesSidebar.addButton,
     onFontAdded,
     onThemeAdded,
   });
 
-  await restoreCustom({ onFontAdded, onThemeAdded });
+  // Re-register everything persisted by earlier sessions. Each entry restores
+  // on its own so one bad font or theme can't block the rest.
+  for (const spec of storedCustomFonts) {
+    try {
+      // Everything in vmuse:custom-fonts is user-added and removable, including
+      // entries stored before ids carried the custom- prefix.
+      onFontAdded({ ...installFont(spec), userAdded: true });
+    } catch (e) { console.error(e); }
+  }
+  for (const { id, theme } of storedCustomThemes) {
+    try {
+      await loadRuntimeTheme(id, theme);
+      onThemeAdded(id);
+    } catch (e) { console.error(e); }
+  }
 
   function currentLangManifest() {
     const state = getState();
@@ -195,8 +245,7 @@ try {
 
   function currentFontManifest(): FontSpec | undefined {
     const state = getState();
-    const match = allFonts.find(f => f.id === state.font) || allFonts[0];
-    return match ? { ...match, cssUrl: match.cssUrl ?? null } : undefined;
+    return fontsById.get(state.font) || fontsById.values().next().value;
   }
 
   // Best available source for a theme's JSON: a runtime upload, the original
@@ -204,43 +253,43 @@ try {
   async function resolveThemeJson(id: string): Promise<RawTheme | null> {
     const runtime = getRuntimeTheme(id);
     if (runtime) return runtime;
-    if (index.themes.includes(id)) {
+    if (repoThemes.includes(id)) {
       try { return await fetchJson<RawTheme>(`./data/themes/${id}.json`); } catch (e) { console.error(e); }
     }
+    await ensureTheme(id);
     return getKnownTheme(id);
   }
 
   let booted = false;
   let prev: AppState | null = null;
-  let inFlight = 0;
 
   subscribe(async (s) => {
-    // CSS-only fast path: when nothing but size/ligatures changed and no full
-    // render is in flight, restyle the existing DOM instead of re-tokenizing.
-    // A render in flight finishes by applying its own captured size, so any
-    // change made meanwhile must go through a full render that supersedes it.
-    if (booted && inFlight === 0 && prev &&
+    const font = currentFontManifest();
+    // Apply --preview-font, --preview-size, and .no-liga on the container right
+    // away. CSS custom properties survive innerHTML replacement, so an in-flight
+    // render can never clobber a slider drag or ligature toggle.
+    applyPreviewStyle(previewPane, { font, size: s.size, ligatures: s.ligatures });
+
+    // CSS-only fast path: when only size/ligatures changed after boot, skip
+    // re-tokenizing. Re-uploading the currently selected asset leaves all state
+    // fields equal and falls through to renderPreview.
+    if (booted && prev &&
         s.font === prev.font && s.theme === prev.theme &&
         s.lang === prev.lang && s.italic === prev.italic &&
         (s.size !== prev.size || s.ligatures !== prev.ligatures)) {
-      applyPreviewStyle(previewPane, s);
       prev = s;
       return;
     }
     prev = s;
 
-    inFlight++;
     try {
       await renderPreview({
-        font: currentFontManifest(),
+        font,
         theme: s.theme,
         lang: s.lang,
         langManifest: currentLangManifest(),
-        size: s.size,
-        ligatures: s.ligatures,
         italic: s.italic,
         container: previewPane,
-        builtinThemes,
       });
     } catch (e) {
       // renderPreview degrades internally; anything that still escapes is a
@@ -249,8 +298,6 @@ try {
       console.error(e);
       if (!booted) failBoot(errorMessage(e));
       return;
-    } finally {
-      inFlight--;
     }
 
     if (!booted) {

@@ -85,8 +85,22 @@ body {
 .pill[hidden] { display: none; }
 .pill:hover { border-color: var(--border-hover); }
 .pill[aria-selected="true"] { border-color: var(--accent); background: var(--bg-active); }
-.pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pill-name { font-weight: 600; }
+
+/* Shared keyboard focus ring across interactive controls. */
+.pill:focus-visible,
+.upload-dialog-close:focus-visible,
+.drop-zone:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.dialog-segment:focus-visible,
+.dialog-example-btn:focus-visible,
+.sidebar-add-btn:focus-visible,
+.export-btn:focus-visible,
+.export-copy-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* Font pill: name + badges on top, a specimen line in the font itself below. */
 .pill-font {
@@ -174,10 +188,6 @@ body {
   }
 }
 
-
-.preview-pane { font-feature-settings: "liga", "calt"; }
-.preview-pane.no-liga { font-feature-settings: "liga" 0, "calt" 0; }
-.preview-error { color: var(--err); padding: 8px; }
 
 .sidebar-fonts ul, .sidebar-themes ul {
   list-style: none;
@@ -325,10 +335,18 @@ input[type="range"] {
   border: 1px solid var(--border);
   padding: 24px;
   background: var(--theme-bg);
+  font-feature-settings: "liga", "calt";
   /* Inherited by the Shiki <pre> and the plain fallback <pre>: tabbed samples
      (go.txt) indent like VS Code, not the browser's 8 columns. */
   tab-size: 4;
 }
+.preview-pane.no-liga { font-feature-settings: "liga" 0, "calt" 0; }
+.preview-pane pre,
+.preview-pane code {
+  font-family: var(--preview-font, monospace);
+  font-size: var(--preview-size, 14px);
+}
+.preview-error { color: var(--err); padding: 8px; }
 .shiki {
   padding: 16px;
   border-radius: 8px;
@@ -476,10 +494,6 @@ header h1 {
   color: var(--text);
   background: var(--bg-active);
 }
-.upload-dialog-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .upload-dialog-body {
   padding: 20px 24px;
@@ -536,10 +550,6 @@ header h1 {
   background: var(--bg-active);
   color: var(--text);
 }
-.drop-zone:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 .drop-zone-icon {
   color: var(--accent);
   opacity: 0.9;
@@ -588,11 +598,6 @@ header h1 {
   opacity: 0.55;
   cursor: default;
 }
-.btn-primary:focus-visible,
-.btn-secondary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 /* Segmented control (Add Font dialog) */
 .dialog-segments {
@@ -620,10 +625,6 @@ header h1 {
 .dialog-segment[aria-selected="true"] {
   background: var(--accent);
   color: #fff;
-}
-.dialog-segment:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .dialog-panel {
@@ -671,11 +672,7 @@ header h1 {
   text-underline-offset: 2px;
 }
 .dialog-example-btn:hover { color: var(--accent-hover); }
-.dialog-example-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
+.dialog-example-btn:focus-visible { border-radius: 2px; }
 
 /* Live status region. It stays in the DOM (never display:none) so screen
    readers announce the first message too; while empty it collapses and the
@@ -747,10 +744,6 @@ header h1 {
   transform: translateY(-1px);
 }
 .sidebar-add-btn:active { transform: translateY(0); }
-.sidebar-add-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 .add-btn-icon {
   font-size: 1.15rem;
   font-weight: 400;
@@ -777,10 +770,6 @@ header h1 {
   border-color: var(--accent-hover);
 }
 .export-btn:active { transform: translateY(1px); }
-.export-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 .export-intro {
   font-size: 0.85rem;
@@ -858,10 +847,6 @@ header h1 {
 .export-copy-btn.is-copied {
   color: var(--ok);
   border-color: var(--ok-border);
-}
-.export-copy-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .export-download-btn { align-self: flex-start; }

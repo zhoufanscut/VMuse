@@ -27,11 +27,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Local agent/runtime state
-.omc/
-.omo/
-.playwright-mcp
-.claude/agent-memory-local/
+# Local planning notes
 PLAN.md
 
 # Caches and temporary files
@@ -40,21 +36,8 @@ PLAN.md
 tmp/
 temp/
 
-# Dependencies and common build outputs
+# Dependencies and generated build outputs
 node_modules/
 dist/
 _site/
-build/
-out/
-coverage/
-.next/
-.nuxt/
-.svelte-kit/
-.vercel/
-.netlify/
-
-# Python artifacts, if the project grows that way
-__pycache__/
-*.py[cod]
-.venv/
-venv/
+data/_index.json

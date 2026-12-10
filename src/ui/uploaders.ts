@@ -1,18 +1,17 @@
 import {
   installFont, uninstallFont, getInstalledFont, saveCustomFont, loadWebFont,
-  checkFontByName, sanitizeFontFace, readStoredCustomFonts,
+  checkFontByName, sanitizeFontFace,
 } from '../fonts.js';
-import { loadRuntimeTheme } from '../themes.js';
+import { loadRuntimeTheme, storeCustomTheme, getRuntimeTheme } from '../themes.js';
 import { validateTheme } from '../theme-validate.js';
-import { CUSTOM_THEMES_KEY } from '../keys.js';
-import { createDialog, svgIcon } from './dialog.js';
+import { errorMessage, isValidHttpsUrl } from '../util.js';
+import { createDialog, hasOpenDialog, makeDialogStatus, svgIcon } from './dialog.js';
+import type { DialogStatusKind } from './dialog.js';
 import type {
   AddOptions,
   FontInstallInput,
   FontSpec,
   RawTheme,
-  StoredCustomTheme,
-  ThemeAddedInfo,
 } from '../types.js';
 
 // Larger files are almost certainly not a theme, and would blow the
@@ -23,10 +22,6 @@ const MAX_THEME_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_FONT_NAME = 100;
 // How long the font dialog waits for an upload to load before giving up.
 const FONT_LOAD_TIMEOUT_MS = 15000;
-
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 function hash(s: string): string {
   let h = 5381;
@@ -40,7 +35,7 @@ function hash(s: string): string {
 // with no letters or digits at all gets a short hash, so no two uploads ever
 // collapse onto a bare "custom-" id. Non-string names never get here (theme
 // JSON is validated first, font names come from text inputs).
-export function slugify(name: string): string {
+function slugify(name: string): string {
   const text = typeof name === 'string' ? name : '';
   let slug = text.normalize('NFKC').toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
@@ -110,16 +105,21 @@ function makePanel(id: string): HTMLDivElement {
   return panel;
 }
 
-function makeStatus(): { status: HTMLDivElement; setStatus: (msg: string, kind: string | null) => void } {
-  const status = document.createElement('div');
-  status.className = 'dialog-status';
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
-  const set = (msg: string, kind: string | null) => {
-    status.className = 'dialog-status' + (kind ? ' is-' + kind : '');
-    status.textContent = msg || '';
-  };
-  return { status, setStatus: set };
+function closeWithStatus(
+  dialog: HTMLDialogElement,
+  setStatus: (msg: string, kind: DialogStatusKind) => void,
+  message: string,
+  persisted: boolean,
+  toastMsg: string,
+  onStatus?: (msg: string) => void,
+): void {
+  setStatus(message, 'success');
+  const closeTimer = setTimeout(() => {
+    dialog.close();
+    if (persisted) onStatus?.(toastMsg);
+  }, 900);
+  // Cancel the deferred close+toast if the user dismisses the dialog first.
+  dialog.addEventListener('close', () => clearTimeout(closeTimer), { once: true });
 }
 
 // A minimal but valid VSCode theme used by the theme dialog's "Use example".
@@ -142,7 +142,7 @@ let fontDialogSeq = 0;
 
 type FontTabId = 'url' | 'fontface' | 'installed';
 type OnFontAdded = (font: FontSpec, opts?: AddOptions) => void;
-type OnThemeAdded = (theme: ThemeAddedInfo, opts?: AddOptions) => void;
+type OnThemeAdded = (id: string, opts?: AddOptions) => void;
 
 function showFontDialog({ onFontAdded, onStatus }: {
   onFontAdded?: OnFontAdded;
@@ -150,7 +150,7 @@ function showFontDialog({ onFontAdded, onStatus }: {
 }): void {
   const { dialog, title, body, footer } = createDialog();
   title.textContent = 'Add Custom Font';
-  const { status, setStatus } = makeStatus();
+  const { status, setStatus } = makeDialogStatus();
 
   const prefix = `vmuse-font-dialog-${++fontDialogSeq}`;
   const TABS: ReadonlyArray<{ id: FontTabId; label: string }> = [
@@ -368,15 +368,14 @@ function showFontDialog({ onFontAdded, onStatus }: {
 
     const persisted = saveCustomFont(font);
     onFontAdded?.({ ...font, userAdded: true }, { fresh: true });
-    setStatus(persisted ? 'Font added ✓' : 'Font added for this session (could not save to local storage).', 'success');
-    const closeTimer = setTimeout(() => {
-      dialog.close();
-      if (persisted) {
-        onStatus?.('Custom fonts are stored locally and will fall back to defaults if this URL is shared to another device.');
-      }
-    }, 900);
-    // Cancel the deferred close+toast if the user dismisses the dialog first.
-    dialog.addEventListener('close', () => clearTimeout(closeTimer), { once: true });
+    closeWithStatus(
+      dialog,
+      setStatus,
+      persisted ? 'Font added ✓' : 'Font added for this session (could not save to local storage).',
+      persisted,
+      'Custom fonts are stored locally and will fall back to defaults if this URL is shared to another device.',
+      onStatus,
+    );
   };
 
   submitBtn.addEventListener('click', () => {
@@ -384,7 +383,7 @@ function showFontDialog({ onFontAdded, onStatus }: {
       const url = urlField.control.value.trim();
       const name = urlName.control.value.trim();
       if (!url) return setStatus('Please enter a font CSS URL.', 'error');
-      if (!/^https:\/\//i.test(url)) return setStatus('Font URL must start with https://', 'error');
+      if (!isValidHttpsUrl(url)) return setStatus('Font URL must be a valid https:// URL.', 'error');
       if (!name) return setStatus('Please enter a display name.', 'error');
       if (name.length > MAX_FONT_NAME) return setStatus(`Display name is too long (${MAX_FONT_NAME} characters max).`, 'error');
       finishAdd({ name, cssUrl: url },
@@ -418,7 +417,7 @@ function showThemeDialog({ onThemeAdded, onStatus }: {
 }): void {
   const { dialog, title, body, footer } = createDialog();
   title.textContent = 'Add Custom Theme';
-  const { status, setStatus } = makeStatus();
+  const { status, setStatus } = makeDialogStatus();
 
   const dropZone = document.createElement('div');
   dropZone.className = 'drop-zone';
@@ -500,6 +499,9 @@ function showThemeDialog({ onThemeAdded, onStatus }: {
   submitBtn.addEventListener('click', () => {
     const json = jsonInput.value.trim();
     if (!json) return setStatus('Please paste or drop a theme JSON file.', 'error');
+    if (new TextEncoder().encode(json).length > MAX_THEME_FILE_BYTES) {
+      return setStatus('Theme JSON is too large (limit 2 MB).', 'error');
+    }
 
     let parsed: unknown;
     try {
@@ -521,7 +523,7 @@ function showThemeDialog({ onThemeAdded, onStatus }: {
 
     // Same id is the re-upload path (edit a theme, upload it again), so it
     // replaces — but only after asking when the content actually differs.
-    const current = runtimeThemes.get(id);
+    const current = getRuntimeTheme(id);
     if (current && JSON.stringify(current) !== JSON.stringify({ ...theme, name: id }) &&
         !confirm(`You already have a custom theme "${label}". Replace it?`)) {
       return setStatus('Not added. Change the theme\'s "name" to keep both.', 'error');
@@ -533,16 +535,15 @@ function showThemeDialog({ onThemeAdded, onStatus }: {
     // persisted, so a failure can't leave a dead entry in localStorage.
     loadRuntimeTheme(id, theme).then(() => {
       const persisted = storeCustomTheme(id, theme);
-      onThemeAdded?.({ id, name: label, type: theme.type || 'dark' }, { fresh: true });
-      setStatus(persisted ? 'Theme added ✓' : 'Theme added for this session (could not save to local storage).', 'success');
-      const closeTimer = setTimeout(() => {
-        dialog.close();
-        if (persisted) {
-          onStatus?.('Custom themes are stored locally and will fall back to defaults if this URL is shared to another device.');
-        }
-      }, 900);
-      // Cancel the deferred close+toast if the user dismisses the dialog first.
-      dialog.addEventListener('close', () => clearTimeout(closeTimer), { once: true });
+      onThemeAdded?.(id, { fresh: true });
+      closeWithStatus(
+        dialog,
+        setStatus,
+        persisted ? 'Theme added ✓' : 'Theme added for this session (could not save to local storage).',
+        persisted,
+        'Custom themes are stored locally and will fall back to defaults if this URL is shared to another device.',
+        onStatus,
+      );
     }).catch(e => {
       submitBtn.disabled = false;
       cancelBtn.disabled = false;
@@ -588,99 +589,12 @@ export function mountUploaders({ addFontBtn, addThemeBtn, onFontAdded, onThemeAd
   }
 
   addFontBtn?.addEventListener('click', () => {
-    if (document.querySelector('.upload-dialog')) return; // one dialog at a time
+    if (hasOpenDialog()) return; // one dialog at a time
     showFontDialog({ onFontAdded, onStatus });
   });
 
   addThemeBtn?.addEventListener('click', () => {
-    if (document.querySelector('.upload-dialog')) return; // one dialog at a time
+    if (hasOpenDialog()) return; // one dialog at a time
     showThemeDialog({ onThemeAdded, onStatus });
   });
-}
-
-// Live copies of the runtime themes (id → theme JSON with name: id), the
-// in-memory layer over the persisted vmuse:custom-themes entries.
-const runtimeThemes = new Map<string, RawTheme>();
-
-function storeCustomTheme(id: string, theme: RawTheme): boolean {
-  const themeObj: RawTheme = { ...theme, name: id };
-  runtimeThemes.set(id, themeObj);
-  try {
-    const existing = readStoredCustomThemes();
-    // Replace on re-upload (same id) so the stored theme can't go stale.
-    const idx = existing.findIndex(t => t.id === id);
-    if (idx >= 0) existing[idx] = { id, theme: themeObj };
-    else existing.push({ id, theme: themeObj });
-    localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(existing));
-    return true;
-  } catch (e) {
-    console.error(e);
-    return false;
-  }
-}
-
-// Validated {id, theme} entries from vmuse:custom-themes. Malformed entries and
-// themes that would fail today's color validation (stored before it existed)
-// are dropped with a console.error rather than aborting the whole restore.
-export function readStoredCustomThemes(): StoredCustomTheme[] {
-  let entries: unknown = [];
-  try {
-    entries = JSON.parse(localStorage.getItem(CUSTOM_THEMES_KEY) || '[]');
-  } catch (e) {
-    console.error(e);
-  }
-  if (!Array.isArray(entries)) return [];
-  const out: StoredCustomTheme[] = [];
-  for (const entry of entries) {
-    const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
-    const theme = entry && typeof entry === 'object' ? (entry as { theme?: unknown }).theme : undefined;
-    if (typeof id !== 'string' || !id || !theme || typeof theme !== 'object') {
-      console.error('vmuse: dropping malformed stored theme', entry);
-      continue;
-    }
-    const err = validateTheme(theme);
-    if (err) {
-      console.error(`vmuse: dropping stored theme "${id}" — ${err}`);
-      continue;
-    }
-    out.push({ id, theme: theme as RawTheme });
-  }
-  return out;
-}
-
-export function getRuntimeTheme(id: string): RawTheme | undefined {
-  return runtimeThemes.get(id);
-}
-
-export function removeCustomTheme(id: string): void {
-  runtimeThemes.delete(id);
-  try {
-    const existing = readStoredCustomThemes();
-    localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(existing.filter(t => t.id !== id)));
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-// Re-register everything persisted by earlier sessions. Each entry restores on
-// its own so one bad font or theme can't block the rest.
-export async function restoreCustom({ onFontAdded, onThemeAdded }: {
-  onFontAdded?: OnFontAdded;
-  onThemeAdded?: OnThemeAdded;
-}): Promise<void> {
-  for (const spec of readStoredCustomFonts()) {
-    try {
-      // Everything in vmuse:custom-fonts is user-added and removable, including
-      // entries stored before ids carried the custom- prefix.
-      onFontAdded?.({ ...installFont(spec), userAdded: true });
-    } catch (e) { console.error(e); }
-  }
-
-  for (const { id, theme } of readStoredCustomThemes()) {
-    try {
-      runtimeThemes.set(id, { ...theme, name: id });
-      await loadRuntimeTheme(id, theme);
-      onThemeAdded?.({ id, name: theme.name || id, type: theme.type || 'dark' });
-    } catch (e) { console.error(e); }
-  }
 }

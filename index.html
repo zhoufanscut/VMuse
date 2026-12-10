@@ -8,6 +8,7 @@
        (no host allowlist) so any https font CDN works; 'unsafe-inline' is required
        because Shiki emits inline style attributes. Update when adding new CDNs. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://esm.sh; style-src 'self' 'unsafe-inline' https:; font-src 'self' https: data:; img-src 'self' data:; connect-src 'self'; base-uri 'self'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>VMuse — coding font × theme × language</title>
   <meta name="description" content="Preview a coding font, color theme, and programming language together, live in the browser. Mix and match, share a link, and export the setup to VS Code.">
@@ -22,7 +23,7 @@
   <meta name="twitter:title" content="VMuse — coding font × theme × language">
   <meta name="twitter:description" content="Preview a coding font, color theme, and language together, live. Mix, match, share a link, export to VS Code.">
   <link rel="icon" href="./favicon.ico">
-  <link rel="stylesheet" href="./src/style.css">
+  <link rel="stylesheet" href="./style.css">
   <style>
     /* Boot overlay: paints before any external resource arrives */
     #boot-overlay {

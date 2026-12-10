@@ -1,9 +1,8 @@
 import { getState, setState, subscribe, removeFromCatalog, DEFAULTS } from '../state.js';
 import { loadWebFont, removeCustomFont, removeFoundFont } from '../fonts.js';
-import { fuzzyScore } from './search.js';
 import {
   createRemoveButton, makeSearchBox, syncTabStops, scrollIntoContainerView,
-  bindPillKeys, firstVisiblePill,
+  bindPillKeys, firstVisiblePill, fuzzyMatch,
 } from './pill.js';
 import type { FontManifest, FontSpec } from '../types.js';
 
@@ -22,13 +21,14 @@ const isInstalledFont = (font: SidebarFont | null | undefined): boolean =>
 
 // State is captured per-mount in this closure (no module singleton) so a second
 // sidebar could be mounted without clobbering the first.
-export function mountFontsSidebar({ container, manifests, installedFonts }: {
+export function mountFontsSidebar({ container, manifests, installedFonts, onFontRemoved }: {
   container: HTMLElement;
   manifests: readonly FontManifest[];
   installedFonts: readonly FontSpec[];
-}): { addCustomFontPill: (font: FontSpec) => void } {
+  onFontRemoved?: (id: string) => void;
+}): { addCustomFontPill: (font: FontSpec) => void; addButton: HTMLButtonElement } {
   const byName = (a: SidebarFont, b: SidebarFont) => a.name.localeCompare(b.name);
-  const allFonts: SidebarFont[] = [...[...installedFonts].sort(byName), ...[...manifests].sort(byName)];
+  const initialFonts: SidebarFont[] = [...[...installedFonts].sort(byName), ...[...manifests].sort(byName)];
 
   const ul = document.createElement('ul');
   ul.setAttribute('role', 'listbox');
@@ -71,8 +71,8 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
   function applyFilter(): void {
     for (const { li, font } of entryMap.values()) {
       li.hidden = !!searchQuery &&
-        fuzzyScore(searchQuery, font.name) <= 0 &&
-        fuzzyScore(searchQuery, font.id) <= 0;
+        !fuzzyMatch(searchQuery, font.name) &&
+        !fuzzyMatch(searchQuery, font.id);
     }
     syncTabStops(pillEls(), selectedEl());
   }
@@ -85,8 +85,6 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
       entry.li.remove();
       entryMap.delete(id);
     }
-    const idx = allFonts.findIndex(f => f.id === id);
-    if (idx >= 0) allFonts.splice(idx, 1);
   }
 
   function removeFont(id: string): void {
@@ -97,9 +95,10 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
     removeCustomFont(id);
     removeFoundFont(id);
     removeFromCatalog('fonts', id);
-    if (getState().font === id && allFonts[0]) {
-      const fallback = allFonts.some(f => f.id === DEFAULTS.font) ? DEFAULTS.font : allFonts[0].id;
-      setState({ font: fallback });
+    onFontRemoved?.(id);
+    if (getState().font === id) {
+      const fallback = entryMap.has(DEFAULTS.font) ? DEFAULTS.font : entryMap.keys().next().value;
+      if (fallback) setState({ font: fallback });
     } else {
       syncTabStops(pillEls(), selectedEl());
     }
@@ -107,7 +106,6 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
 
   function createFontPill(font: SidebarFont): void {
     if (entryMap.has(font.id)) return;
-    if (!allFonts.some(f => f.id === font.id)) allFonts.push(font);
 
     const li = document.createElement('li');
     li.className = 'pill pill-font';
@@ -185,23 +183,22 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
   container.appendChild(search.wrap);
   container.appendChild(ul);
 
-  for (const font of allFonts) {
+  for (const font of initialFonts) {
     createFontPill(font);
   }
 
-  const addBtn = document.createElement('button');
-  addBtn.type = 'button';
-  addBtn.className = 'sidebar-add-btn';
-  addBtn.id = 'add-font-btn';
+  const addButton = document.createElement('button');
+  addButton.type = 'button';
+  addButton.className = 'sidebar-add-btn';
   const addIcon = document.createElement('span');
   addIcon.className = 'add-btn-icon';
   addIcon.textContent = '+';
   addIcon.setAttribute('aria-hidden', 'true');
-  addBtn.append(addIcon, document.createTextNode('Add font'));
+  addButton.append(addIcon, document.createTextNode('Add font'));
 
   const addWrap = document.createElement('div');
   addWrap.className = 'sidebar-add-wrap';
-  addWrap.appendChild(addBtn);
+  addWrap.appendChild(addButton);
   container.appendChild(addWrap);
 
   let lastSelected: HTMLLIElement | null = null;
@@ -225,5 +222,5 @@ export function mountFontsSidebar({ container, manifests, installedFonts }: {
     applyFilter();
   }
 
-  return { addCustomFontPill };
+  return { addCustomFontPill, addButton };
 }

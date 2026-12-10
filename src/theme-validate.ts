@@ -9,7 +9,7 @@
 // Keep zero runtime imports (only top-level `import type` if any) and erasable
 // syntax only so Node 22.18+/24+ native type-stripping can import this directly.
 
-export const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -60,7 +60,8 @@ export function validateTheme(theme: unknown): string | null {
     if (err) return err;
   }
 
-  if (theme.colors && typeof theme.colors === 'object') {
+  if (theme.colors != null) {
+    if (!isPlainObject(theme.colors)) return 'colors: must be an object';
     for (const [k, v] of Object.entries(theme.colors)) {
       const err = bad(v, `colors.${k}`);
       if (err) return err;
@@ -69,7 +70,8 @@ export function validateTheme(theme: unknown): string | null {
 
   // Shiki splices colorReplacements *values* into inline styles at render time
   // — the same injection surface as the colors above.
-  if (theme.colorReplacements && typeof theme.colorReplacements === 'object') {
+  if (theme.colorReplacements != null) {
+    if (!isPlainObject(theme.colorReplacements)) return 'colorReplacements: must be an object';
     for (const [k, v] of Object.entries(theme.colorReplacements)) {
       const err = bad(v, `colorReplacements.${k}`);
       if (err) return err;

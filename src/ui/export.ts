@@ -2,9 +2,11 @@
 // selection into copy-paste VS Code settings plus a downloadable theme +
 // minimal extension scaffold. Local-only: blob download + clipboard, no network.
 
-import { createDialog } from './dialog.js';
-import { isFontAvailable } from '../fonts.js';
+import { createDialog, hasOpenDialog, makeDialogStatus } from './dialog.js';
+import type { DialogStatusKind } from './dialog.js';
+import { isFontInstalled } from '../fonts.js';
 import { COMMENT_STYLE_SCOPES, isDarkTheme } from '../themes.js';
+import { isValidHttpsUrl } from '../util.js';
 import type { AppState, FontSpec, RawTheme, ThemeTokenColor } from '../types.js';
 
 // Shiki's getTheme() decorates themes with runtime-only keys; drop them so the
@@ -152,11 +154,6 @@ function downloadJson(filename: string, obj: unknown): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function setStatus(el: HTMLElement, msg: string, kind: string | null): void {
-  el.className = 'dialog-status' + (kind ? ' is-' + kind : '');
-  el.textContent = msg || '';
-}
-
 // Read-only code block with a Copy button pinned to the top-right.
 function makeCodeBlock(text: string, label: string): HTMLDivElement {
   const wrap = document.createElement('div');
@@ -189,26 +186,20 @@ function makeCodeBlock(text: string, label: string): HTMLDivElement {
 function fontDownloadUrl(font: FontSpec): string {
   // Repo manifests carry a homepage/source URL in `credits`; otherwise fall back
   // to a Google Fonts search, which covers most coding fonts.
-  if (font.credits && /^https:\/\//i.test(font.credits)) return font.credits;
+  if (font.credits && isValidHttpsUrl(font.credits)) return font.credits;
   return `https://fonts.google.com/?query=${encodeURIComponent(font.name)}`;
 }
 
-function buildFontNote(font: FontSpec): HTMLParagraphElement {
-  const note = document.createElement('p');
-  note.className = 'export-note';
-
-  // A web source (CDN url or pasted @font-face) is loaded into this page for the
-  // preview, so a canvas probe can't prove an OS install — which is what VS Code
-  // needs. Only probe fonts with no web source; web fonts always prompt install.
-  const hasWebSource = !!(font.cssUrl || font.fontFaceCss);
-  const installed = !hasWebSource && isFontAvailable(font.name);
+function fillFontNote(note: HTMLParagraphElement, font: FontSpec, installed: boolean): void {
+  note.replaceChildren();
+  note.classList.toggle('is-ok', installed);
 
   if (installed) {
-    note.classList.add('is-ok');
     note.textContent = `✓ ${font.name} is installed on this computer — VS Code can use it.`;
-    return note;
+    return;
   }
 
+  const hasWebSource = !!(font.cssUrl || font.fontFaceCss);
   note.append(hasWebSource
     ? `VS Code uses fonts installed on your computer (not the web preview), so install ${font.name} first — `
     : `${font.name} isn't installed on this computer — install it first: `);
@@ -218,10 +209,12 @@ function buildFontNote(font: FontSpec): HTMLParagraphElement {
   a.rel = 'noopener noreferrer';
   a.textContent = `get ${font.name} →`;
   note.appendChild(a);
-  return note;
 }
 
-function buildFontSection(font: FontSpec, state: AppState, themeId: string): HTMLElement {
+function buildFontSection(font: FontSpec, state: AppState, themeId: string): {
+  section: HTMLElement;
+  fontNote: HTMLParagraphElement;
+} {
   const section = document.createElement('section');
   section.className = 'export-section';
 
@@ -236,8 +229,12 @@ function buildFontSection(font: FontSpec, state: AppState, themeId: string): HTM
   section.appendChild(desc);
 
   section.appendChild(makeCodeBlock(buildSettingsSnippet(font, state, themeId), 'settings'));
-  section.appendChild(buildFontNote(font));
-  return section;
+
+  const fontNote = document.createElement('p');
+  fontNote.className = 'export-note';
+  fontNote.textContent = 'Checking local fonts…';
+  section.appendChild(fontNote);
+  return { section, fontNote };
 }
 
 function buildSteps(themeId: string): HTMLOListElement {
@@ -265,7 +262,7 @@ function fillThemeSection(
   themeId: string,
   themeObj: RawTheme | null,
   dark: boolean,
-  status: HTMLElement,
+  setStatus: (msg: string, kind: DialogStatusKind) => void,
 ): void {
   const dlBtn = document.createElement('button');
   dlBtn.type = 'button';
@@ -283,7 +280,7 @@ function fillThemeSection(
 
   dlBtn.addEventListener('click', () => {
     downloadJson(`${themeId}.json`, cleanTheme(themeId, themeObj, dark));
-    setStatus(status, `Downloaded ${themeId}.json ✓`, 'success');
+    setStatus(`Downloaded ${themeId}.json ✓`, 'success');
   });
   container.appendChild(dlBtn);
 
@@ -304,7 +301,7 @@ export function showExportDialog({ font, state, resolveThemeJson }: {
   resolveThemeJson: (id: string) => Promise<RawTheme | null>;
 }): void {
   if (!font || !state) return;
-  if (document.querySelector('.upload-dialog')) return; // one dialog at a time
+  if (hasOpenDialog()) return; // one dialog at a time
 
   const themeId = state.theme;
   const { dialog, title, body, footer } = createDialog();
@@ -315,7 +312,8 @@ export function showExportDialog({ font, state, resolveThemeJson }: {
   intro.textContent = `Recreate this look in VS Code: ${font.name} at ${state.size}px with the ${themeId} theme.`;
   body.appendChild(intro);
 
-  body.appendChild(buildFontSection(font, state, themeId));
+  const { section: fontSection, fontNote } = buildFontSection(font, state, themeId);
+  body.appendChild(fontSection);
 
   const themeSection = document.createElement('section');
   themeSection.className = 'export-section';
@@ -328,10 +326,7 @@ export function showExportDialog({ font, state, resolveThemeJson }: {
   themeSection.append(t2, themeBody);
   body.appendChild(themeSection);
 
-  const status = document.createElement('div');
-  status.className = 'dialog-status';
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
+  const { status, setStatus } = makeDialogStatus();
   body.appendChild(status);
 
   const doneBtn = document.createElement('button');
@@ -348,6 +343,12 @@ export function showExportDialog({ font, state, resolveThemeJson }: {
   title.focus();
   dialog.addEventListener('close', () => dialog.remove());
 
+  // Probe OS install independently of theme resolution so a theme load error
+  // can't leave the font note stuck on "Checking local fonts…".
+  isFontInstalled(font.name)
+    .then(installed => fillFontNote(fontNote, font, installed))
+    .catch(() => fillFontNote(fontNote, font, false));
+
   (async () => {
     let themeObj: RawTheme | null = null;
     let dark = true;
@@ -357,6 +358,6 @@ export function showExportDialog({ font, state, resolveThemeJson }: {
       console.error(e);
     }
     themeBody.replaceChildren();
-    fillThemeSection(themeBody, themeId, themeObj, dark, status);
+    fillThemeSection(themeBody, themeId, themeObj, dark, setStatus);
   })();
 }

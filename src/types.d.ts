@@ -16,9 +16,9 @@ export interface Catalog {
 }
 
 export interface RepoIndex {
-  fonts: string[];
+  fonts: FontManifest[];
   themes: string[];
-  languages: string[];
+  languages: LanguageManifest[];
 }
 
 export interface FontManifest {
@@ -96,19 +96,13 @@ export interface StoredCustomTheme {
   theme: RawTheme;
 }
 
-export interface ThemeAddedInfo {
-  id: string;
-  name?: string;
-  type?: 'light' | 'dark';
-}
-
 export interface AddOptions {
   fresh?: boolean;
 }
 
 export interface ShikiHighlighter {
   loadLanguage(lang: string): Promise<void>;
-  loadTheme(theme: RawTheme): Promise<void>;
+  loadTheme(theme: string | RawTheme): Promise<void>;
   codeToHtml(code: string, options: { lang: string; theme: string }): string;
   getTheme(name: string): ShikiNormalizedTheme;
 }

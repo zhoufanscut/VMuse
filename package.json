@@ -3,9 +3,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
-    "build:prod": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc --sourceMap false",
-    "watch": "tsc --watch",
+    "build": "node scripts/rebuild-index.mjs && tsc",
+    "build:prod": "node scripts/rebuild-index.mjs && node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc --sourceMap false",
+    "watch": "node scripts/rebuild-index.mjs && tsc --watch",
+    "test": "node --test test/*.test.mjs",
     "check:data": "node scripts/rebuild-index.mjs --check",
     "rebuild-index": "node scripts/rebuild-index.mjs"
   },

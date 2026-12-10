@@ -11,6 +11,27 @@ export interface DialogElements {
   footer: HTMLDivElement;
 }
 
+export type DialogStatusKind = 'success' | 'error' | null;
+
+export function hasOpenDialog(): boolean {
+  return !!document.querySelector('.upload-dialog');
+}
+
+export function makeDialogStatus(): {
+  status: HTMLDivElement;
+  setStatus: (msg: string, kind: DialogStatusKind) => void;
+} {
+  const status = document.createElement('div');
+  status.className = 'dialog-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  const setStatus = (msg: string, kind: DialogStatusKind) => {
+    status.className = 'dialog-status' + (kind ? ' is-' + kind : '');
+    status.textContent = msg || '';
+  };
+  return { status, setStatus };
+}
+
 // Build a stroke-based inline SVG icon (no external resource; CSP-safe).
 export function svgIcon(paths: readonly string[], size = 24): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
